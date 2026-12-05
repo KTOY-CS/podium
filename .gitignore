@@ -1,0 +1,20 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# Logs & temp
+*.log
+tmp/
+temp/
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+*.pyc

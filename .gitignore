@@ -1,20 +1,25 @@
-# OS / Editor
+# Secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+
+# Test & coverage artifacts
+test-results/
+playwright-report/
+coverage/
+
+# OS / Editor / Logs
 .DS_Store
 Thumbs.db
 desktop.ini
 *.swp
 *.swo
 *~
-
-# Logs & temp
 *.log
 tmp/
 temp/
-
-# Dependencies & build outputs
-node_modules/
-dist/
-build/
-.venv/
-__pycache__/
-*.pyc

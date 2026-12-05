@@ -30,7 +30,7 @@ import {
   type QuestionModel,
   type WindowResult,
 } from "../../../shared/schemas.js";
-import { countWords, stripVocalTags } from "../../../shared/text.js";
+import { countAllFillers, countWords, stripVocalTags } from "../../../shared/text.js";
 import {
   curveballAt,
   formatClock,
@@ -47,6 +47,7 @@ import {
   AudienceRow,
   type AudienceSeatState,
 } from "../components/AudienceRow.js";
+import { ScenarioIcon } from "../components/ScenarioIcon.js";
 import { sfx } from "../lib/sfx.js";
 import { speak, stopSpeaking } from "../lib/voice.js";
 import {
@@ -79,8 +80,8 @@ type StagePhase =
 const ANSWER_LIMIT_SEC = 60;
 const MAX_IN_FLIGHT_WINDOWS = 3;
 const WINDOW_TIMEOUT_MS = 15000;
-const APPLAUSE_MS = 2400;
-const MAX_WRAP_WAIT_MS = 12000;
+const APPLAUSE_MS = 1200;
+const MAX_WRAP_WAIT_MS = 1800;
 
 function readSpeedMultiplier(): number {
   if (typeof window === "undefined") return 1;
@@ -117,6 +118,17 @@ function formatBodyActLabel(act: BodyAct): string {
   }
 }
 
+const TIMER_CARD_COPY: Record<
+  TimerLight,
+  { badge: string; hint: string }
+> = {
+  none: { badge: "TIMING READY", hint: "Keep going — build your point" },
+  green: { badge: "GREEN CARD", hint: "Minimum time reached — keep flowing" },
+  amber: { badge: "YELLOW CARD", hint: "Start wrapping up your point" },
+  red: { badge: "RED CARD — TIME'S UP", hint: "Bell rang — finish your closing line" },
+  overtime: { badge: "OVERTIME", hint: "Over time — wrap up immediately!" },
+};
+
 export function StagePage({
   config,
   mode,
@@ -131,6 +143,14 @@ export function StagePage({
   const [deniedReason, setDeniedReason] = useState<string>("");
   const [openAttempt, setOpenAttempt] = useState(0);
   const [hasVideo, setHasVideo] = useState(false);
+  const [selectedAudioId, setSelectedAudioId] = useState(
+    config.audioDeviceId ?? ""
+  );
+  const [selectedVideoId, setSelectedVideoId] = useState(
+    config.videoDeviceId ?? ""
+  );
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [countdownNum, setCountdownNum] = useState(3);
 
   const [audience, setAudience] = useState<AudienceState>(() =>
@@ -145,13 +165,17 @@ export function StagePage({
   // Live peripheral meters
   const [liveWpm, setLiveWpm] = useState(0);
   const [livePauseSec, setLivePauseSec] = useState(0);
+  const [livePauseCount, setLivePauseCount] = useState(0);
+  const [liveLongestPauseSec, setLiveLongestPauseSec] = useState(0);
   const [liveFillersCount, setLiveFillersCount] = useState(0);
+  const [recentFillerWords, setRecentFillerWords] = useState<string[]>([]);
   const [liveWordUses, setLiveWordUses] = useState(0);
   const [liveVocalRangeDb, setLiveVocalRangeDb] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
   const [motionEnergy, setMotionEnergy] = useState(0);
   const [leanInActive, setLeanInActive] = useState(false);
   const [lastBodyAct, setLastBodyAct] = useState<BodyAct>("none");
+  const [lastEyeContact, setLastEyeContact] = useState<boolean>(true);
 
   // Curveball, Q&A, Live captions
   const [activeCurveball, setActiveCurveball] =
@@ -179,6 +203,8 @@ export function StagePage({
   const speechWindowsRef = useRef<WindowResult[]>([]);
   const answerWindowsRef = useRef<WindowResult[]>([]);
   const fillersRef = useRef<FillerMoment[]>([]);
+  const realtimeFillersCountRef = useRef(0);
+  const realtimeWordsRef = useRef(0);
   const totalWordsRef = useRef(0);
   const wordUsesRef = useRef(0);
   const historyRef = useRef<AttentionSnapshot[]>([]);
@@ -253,10 +279,14 @@ export function StagePage({
   // Attach MediaStream to visible mirrored self-view <video>
   const bindVideoElement = useCallback((el: HTMLVideoElement | null) => {
     videoElRef.current = el;
+    captureRef.current?.setPreviewVideo(el);
     if (el && streamRef.current) {
       if (el.srcObject !== streamRef.current) {
         el.srcObject = streamRef.current;
       }
+      el.onloadedmetadata = () => {
+        el.play().catch(() => {});
+      };
       el.play().catch(() => {});
     }
   }, []);
@@ -286,18 +316,36 @@ export function StagePage({
     };
   }, [stopLive]);
 
-  // Phase 1: Opening media devices
+  // Ensure live preview <video> always stays bound across StrictMode / phase transitions
+  useEffect(() => {
+    if (hasVideo && videoElRef.current && streamRef.current) {
+      const el = videoElRef.current;
+      if (el.srcObject !== streamRef.current) {
+        el.srcObject = streamRef.current;
+      }
+      captureRef.current?.setPreviewVideo(el);
+      el.play().catch(() => {});
+    }
+  }, [hasVideo, phase]);
+
+  // Phase 1: Opening media devices (small settle delay avoids Windows camera handle collision after Setup preview or StrictMode)
   useEffect(() => {
     if (phase !== "opening") return;
     let cancelled = false;
 
     const openDevices = async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
+      if (cancelled) return;
+
       captureRef.current?.close();
       const cap = new Capture();
       captureRef.current = cap;
 
       try {
-        const { hasVideo: videoOk, stream } = await cap.open(config.camera);
+        const { hasVideo: videoOk, stream } = await cap.open(config.camera, {
+          audioDeviceId: selectedAudioId || undefined,
+          videoDeviceId: selectedVideoId || undefined,
+        });
         if (cancelled) {
           cap.close();
           return;
@@ -305,8 +353,17 @@ export function StagePage({
         streamRef.current = stream;
         setHasVideo(videoOk);
         if (videoElRef.current && videoOk) {
-          videoElRef.current.srcObject = stream;
-          videoElRef.current.play().catch(() => {});
+          cap.setPreviewVideo(videoElRef.current);
+        }
+        if (navigator.mediaDevices?.enumerateDevices) {
+          navigator.mediaDevices
+            .enumerateDevices()
+            .then((all) => {
+              if (cancelled) return;
+              setAudioDevices(all.filter((d) => d.kind === "audioinput"));
+              setVideoDevices(all.filter((d) => d.kind === "videoinput"));
+            })
+            .catch(() => {});
         }
         setPhase("intro");
       } catch (err) {
@@ -324,12 +381,13 @@ export function StagePage({
     return () => {
       cancelled = true;
     };
-  }, [phase, openAttempt, config.camera]);
+  }, [phase, openAttempt, config.camera, selectedAudioId, selectedVideoId]);
 
   // Phase 2: Intro — read topic aloud, allow "I'm ready" to skip
   const startCountdown = useCallback(() => {
     stopSpeaking();
     sfx.unlock();
+    void captureRef.current?.resumeAudio();
     setCountdownNum(3);
     setPhase("countdown");
   }, []);
@@ -413,7 +471,14 @@ export function StagePage({
             }
             if (res.fillers.length > 0) {
               fillersRef.current.push(...res.fillers);
-              setLiveFillersCount(fillersRef.current.length);
+              setLiveFillersCount((prev) =>
+                Math.max(prev, fillersRef.current.length)
+              );
+              setRecentFillerWords((prev) =>
+                [...prev, ...res.fillers.map((f) => f.word.toLowerCase())].slice(
+                  -4
+                )
+              );
             }
             if (res.wordOfDayUses > 0) {
               const prev = wordUsesRef.current;
@@ -427,6 +492,7 @@ export function StagePage({
             if (res.bodyAct && res.bodyAct !== "none") {
               setLastBodyAct(res.bodyAct);
             }
+            setLastEyeContact(res.eyeContact);
 
             // Ignore out-of-order reactions for older clips
             if (
@@ -479,6 +545,8 @@ export function StagePage({
     speechWindowsRef.current = [];
     answerWindowsRef.current = [];
     fillersRef.current = [];
+    realtimeFillersCountRef.current = 0;
+    realtimeWordsRef.current = 0;
     totalWordsRef.current = 0;
     wordUsesRef.current = 0;
     historyRef.current = [];
@@ -494,10 +562,14 @@ export function StagePage({
     setActiveCurveball(null);
     setLiveWpm(0);
     setLivePauseSec(0);
+    setLivePauseCount(0);
+    setLiveLongestPauseSec(0);
     setLiveFillersCount(0);
+    setRecentFillerWords([]);
     setLiveWordUses(0);
     setLiveVocalRangeDb(0);
     setLastBodyAct("none");
+    setLastEyeContact(true);
     setElapsedSec(0);
     setTimerSec(0);
     setTimerLight("none");
@@ -507,6 +579,7 @@ export function StagePage({
     setAudience(freshAudience);
 
     // Lesson 4: Seed noise floor from countdown ambient readings
+    void cap.resumeAudio();
     cap.seedNoiseFloor();
     cap.startPhase(true, (win) => dispatchWindow(win, "speech"));
 
@@ -646,11 +719,11 @@ export function StagePage({
 
       const cap = captureRef.current;
 
-      // Wait briefly (up to 6s) for any in-flight answer windows
+      // Wait briefly (up to 1.5s) for any in-flight answer windows
       if (inFlightPromisesRef.current.size > 0) {
         await Promise.race([
           Promise.allSettled(Array.from(inFlightPromisesRef.current)),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 6000)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
         ]);
       }
 
@@ -747,9 +820,9 @@ export function StagePage({
     speechSummaryRef.current = summary;
     speechTimerSecRef.current = summary.durationSec * speed;
 
-    // Trigger applause
+    // Trigger quick applause sound and move directly on without a long wrapping stall
     setAudience((prev) => {
-      const next = applause(prev, performance.now(), 4000);
+      const next = applause(prev, performance.now(), 2500);
       audienceRef.current = next;
       return next;
     });
@@ -757,15 +830,12 @@ export function StagePage({
       sfx.playApplause(APPLAUSE_MS / 1000);
     }
 
-    const applauseDone = new Promise<void>((resolve) =>
-      window.setTimeout(resolve, APPLAUSE_MS)
-    );
-    const windowsDone = Promise.race([
-      Promise.allSettled(Array.from(inFlightPromisesRef.current)),
-      new Promise<void>((resolve) => window.setTimeout(resolve, MAX_WRAP_WAIT_MS)),
-    ]);
-
-    await Promise.all([applauseDone, windowsDone]);
+    if (inFlightPromisesRef.current.size > 0) {
+      await Promise.race([
+        Promise.allSettled(Array.from(inFlightPromisesRef.current)),
+        new Promise<void>((resolve) => window.setTimeout(resolve, MAX_WRAP_WAIT_MS)),
+      ]);
+    }
     if (!mountedRef.current) return;
 
     if (!config.qna) {
@@ -957,6 +1027,120 @@ export function StagePage({
     await finalizeSession(false);
   }, [finalizeSession]);
 
+  // Real-time browser SpeechRecognition for sub-second filler counter & early WPM
+  useEffect(() => {
+    if (phase !== "speaking" || typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: {
+          resultIndex: number;
+          results: ArrayLike<{
+            isFinal: boolean;
+            0: { transcript: string };
+          }>;
+        }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: {
+          resultIndex: number;
+          results: ArrayLike<{
+            isFinal: boolean;
+            0: { transcript: string };
+          }>;
+        }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    let active = true;
+    let finalFillerWords: string[] = [];
+    let finalWordCount = 0;
+
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = "en-US";
+
+    rec.onresult = (ev) => {
+      if (!active) return;
+      let interimText = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const result = ev.results[i];
+        const text = result?.[0]?.transcript ?? "";
+        if (result.isFinal) {
+          finalWordCount += countWords(text);
+          const found = countAllFillers(text);
+          if (found.words.length > 0) {
+            finalFillerWords = [...finalFillerWords, ...found.words];
+          }
+        } else {
+          interimText += ` ${text}`;
+        }
+      }
+
+      const interimFound = countAllFillers(interimText);
+      const totalRealtimeFillers =
+        finalFillerWords.length + interimFound.words.length;
+      realtimeFillersCountRef.current = totalRealtimeFillers;
+      realtimeWordsRef.current = finalWordCount + countWords(interimText);
+
+      const combinedCount = Math.max(
+        fillersRef.current.length,
+        totalRealtimeFillers
+      );
+      setLiveFillersCount(combinedCount);
+
+      const allLiveWords = [...finalFillerWords, ...interimFound.words];
+      if (allLiveWords.length > 0) {
+        setRecentFillerWords(allLiveWords.slice(-4));
+      }
+    };
+
+    rec.onerror = () => {
+      // Non-fatal: Gemini 6s audio windows still count fillers accurately
+    };
+
+    rec.onend = () => {
+      if (active && phaseRef.current === "speaking") {
+        try {
+          rec.start();
+        } catch {
+          // Ignore restart race
+        }
+      }
+    };
+
+    try {
+      rec.start();
+    } catch {
+      // Ignore if SpeechRecognition cannot start
+    }
+
+    return () => {
+      active = false;
+      try {
+        rec.stop();
+      } catch {
+        // Ignore
+      }
+    };
+  }, [phase]);
+
   // rAF loop during speaking and answering
   useEffect(() => {
     if (phase !== "speaking" && phase !== "answering") return;
@@ -986,7 +1170,9 @@ export function StagePage({
           prevLightRef.current = nextLight;
           setTimerLight(nextLight);
           if (config.sounds) {
-            if (nextLight === "overtime") {
+            if (nextLight === "red") {
+              sfx.playEndBell();
+            } else if (nextLight === "overtime") {
               sfx.playOvertimeBell();
             } else if (nextLight !== "none" && prev !== nextLight) {
               sfx.playCardChange();
@@ -1022,9 +1208,14 @@ export function StagePage({
           lastTickMs = nowMs;
           const dtSec = Math.min(1, dtMs / 1000);
           const speakingSec = cap.getSpeakingSec();
-          const curWpm = wordsPerMinute(totalWordsRef.current, speakingSec);
+          const effectiveWords = Math.max(
+            totalWordsRef.current,
+            realtimeWordsRef.current
+          );
+          const curWpm = wordsPerMinute(effectiveWords, speakingSec);
           const curPause = cap.getCurrentPauseSec();
           const closedPause = cap.consumeRecentPauseSec();
+          const recordedPauses = cap.getPauses();
           const vocalRange = cap.getVocalDynamicRangeDb();
 
           const fillersLast10 = fillersRef.current.filter(
@@ -1033,6 +1224,12 @@ export function StagePage({
 
           setLiveWpm(curWpm);
           setLivePauseSec(curPause);
+          setLivePauseCount(recordedPauses.length);
+          const longestRecorded = recordedPauses.reduce(
+            (max, p) => Math.max(max, p.durationSec),
+            0
+          );
+          setLiveLongestPauseSec(Math.max(longestRecorded, curPause));
           setLiveVocalRangeDb(vocalRange);
 
           setAudience((prev) => {
@@ -1082,6 +1279,9 @@ export function StagePage({
         const remaining = Math.max(0, ANSWER_LIMIT_SEC - curElapsed);
         setAnswerRemainingSec(remaining);
         if (remaining <= 0) {
+          if (config.sounds) {
+            sfx.playEndBell();
+          }
           void finishAnswer();
           return;
         }
@@ -1221,6 +1421,10 @@ export function StagePage({
             ← Setup
           </button>
           <div className="stage-room-badge">
+            <ScenarioIcon
+              scenarioId={config.scenarioId}
+              className="stage-room-badge__icon"
+            />
             <span className="stage-room-badge__name">
               {config.audienceProfile?.room ?? scenario.name}
             </span>
@@ -1234,25 +1438,6 @@ export function StagePage({
         </div>
 
         <div className="stage-topbar__right">
-          {/* Timing Lamp + Clock */}
-          <div
-            className={`stage-timer stage-timer--${timerLight}`}
-            aria-label="Speech timer"
-          >
-            <span
-              className={`stage-lamp stage-lamp--${timerLight}`}
-              aria-hidden="true"
-            />
-            <span className="stage-timer__clock">
-              {phase === "answering"
-                ? formatClock(Math.ceil(answerRemainingSec))
-                : formatClock(timerSec)}
-            </span>
-            <span className="stage-timer__preset">
-              {phase === "answering" ? "Q&A" : preset.label.split(" ")[0]}
-            </span>
-          </div>
-
           {phase === "speaking" && (
             <button
               type="button"
@@ -1318,8 +1503,73 @@ export function StagePage({
         </aside>
       )}
 
+      {/* Large Timing Color Reminder Card */}
+      <section
+        className={`stage-color-card stage-color-card--${
+          phase === "answering"
+            ? answerRemainingSec <= 10
+              ? "red"
+              : answerRemainingSec <= 20
+              ? "amber"
+              : "green"
+            : timerLight
+        }`}
+        aria-label="Timing color reminder"
+        aria-live="polite"
+      >
+        <div className="stage-color-card__left">
+          <span
+            className={`stage-color-card__swatch stage-color-card__swatch--${
+              phase === "answering"
+                ? answerRemainingSec <= 10
+                  ? "red"
+                  : answerRemainingSec <= 20
+                  ? "amber"
+                  : "green"
+                : timerLight
+            }`}
+            aria-hidden="true"
+          />
+          <div className="stage-color-card__meta">
+            <span className="stage-color-card__badge">
+              {phase === "answering"
+                ? answerRemainingSec <= 10
+                  ? "Q&A — WRAP UP"
+                  : "Q&A ANSWER"
+                : TIMER_CARD_COPY[timerLight].badge}
+            </span>
+            <span className="stage-color-card__hint">
+              {phase === "answering"
+                ? "Bell rings when 60s ends"
+                : TIMER_CARD_COPY[timerLight].hint}
+            </span>
+          </div>
+        </div>
+
+        <div className="stage-color-card__right">
+          <strong className="stage-color-card__clock">
+            {phase === "answering"
+              ? formatClock(Math.ceil(answerRemainingSec))
+              : formatClock(timerSec)}
+          </strong>
+          {phase !== "answering" && (
+            <div className="stage-color-card__milestones">
+              <span className="stage-ms stage-ms--green">
+                G {formatClock(preset.greenSec)}
+              </span>
+              <span className="stage-ms stage-ms--amber">
+                Y {formatClock(preset.amberSec)}
+              </span>
+              <span className="stage-ms stage-ms--red">
+                R {formatClock(preset.redSec)} 🔔
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Main Theatre Hall: Audience Row */}
-      <section className="stage-hall">
+      <section className={`stage-hall stage-hall--${timerLight}`}>
         <AudienceRow
           seats={seats}
           spotlightPersonaId={spotlightId}
@@ -1379,18 +1629,6 @@ export function StagePage({
           </div>
         )}
 
-        {phase === "wrapping" && (
-          <div className="stage-overlay" role="status">
-            <div className="stage-card stage-card--centered">
-              <p className="stage-eyebrow">Applause</p>
-              <h2 className="stage-heading">Great finish!</h2>
-              <p className="stage-subcopy">
-                Wrapping up the final moments of your speech…
-              </p>
-            </div>
-          </div>
-        )}
-
         {phase === "question" && question && (
           <div className="stage-overlay">
             <div className="stage-card stage-card--question">
@@ -1428,10 +1666,14 @@ export function StagePage({
         )}
 
         {phase === "finishing" && (
-          <div className="stage-overlay" role="status">
+          <div className="stage-overlay" role="status" aria-live="polite">
             <div className="stage-card stage-card--centered">
-              <p className="stage-eyebrow">Preparing Review</p>
-              <h2 className="stage-heading">Compiling your performance…</h2>
+              <div className="stage-spinner" aria-hidden="true" />
+              <p className="stage-eyebrow">Generating Report</p>
+              <h2 className="stage-heading">Opening your evaluation report…</h2>
+              <p className="stage-subcopy">
+                Packaging your recording, timing, and audience notes.
+              </p>
             </div>
           </div>
         )}
@@ -1515,6 +1757,52 @@ export function StagePage({
                 </div>
               </div>
             )}
+            {(audioDevices.length > 1 || (config.camera && videoDevices.length > 1)) && (
+              <div className="stage-device-pickers">
+                {audioDevices.length > 1 && (
+                  <select
+                    className="stage-device-select"
+                    aria-label="Switch microphone"
+                    value={selectedAudioId}
+                    onChange={(e) => {
+                      setSelectedAudioId(e.target.value);
+                      if (phase === "intro" || phase === "opening") {
+                        setOpenAttempt((n) => n + 1);
+                        setPhase("opening");
+                      }
+                    }}
+                  >
+                    <option value="">Default Mic</option>
+                    {audioDevices.map((d, i) => (
+                      <option key={d.deviceId || i} value={d.deviceId}>
+                        {d.label || `Microphone ${i + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {config.camera && videoDevices.length > 1 && (
+                  <select
+                    className="stage-device-select"
+                    aria-label="Switch camera"
+                    value={selectedVideoId}
+                    onChange={(e) => {
+                      setSelectedVideoId(e.target.value);
+                      if (phase === "intro" || phase === "opening") {
+                        setOpenAttempt((n) => n + 1);
+                        setPhase("opening");
+                      }
+                    }}
+                  >
+                    <option value="">Default Camera</option>
+                    {videoDevices.map((d, i) => (
+                      <option key={d.deviceId || i} value={d.deviceId}>
+                        {d.label || `Camera ${i + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1529,31 +1817,67 @@ export function StagePage({
           </div>
 
           <div className="stage-meter">
-            <span className="stage-meter__label">Pause</span>
+            <span className="stage-meter__label">Pauses</span>
             <strong className="stage-meter__value">
-              {livePauseSec >= 1 ? `${livePauseSec.toFixed(1)}s` : "0.0s"}
+              {livePauseSec >= 1
+                ? `${livePauseSec.toFixed(1)}s`
+                : `${livePauseCount}`}
             </strong>
-            <span className="stage-meter__unit">current</span>
+            <span className="stage-meter__unit">
+              {livePauseSec >= 1
+                ? "pausing now"
+                : liveLongestPauseSec >= 1.5
+                ? `max ${liveLongestPauseSec.toFixed(1)}s`
+                : "≥1.5s pauses"}
+            </span>
           </div>
 
           <div className="stage-meter">
             <span className="stage-meter__label">Fillers</span>
             <strong className="stage-meter__value">{liveFillersCount}</strong>
-            <span className="stage-meter__unit">um / uh</span>
+            {recentFillerWords.length > 0 ? (
+              <span className="stage-meter__chips">
+                {recentFillerWords.slice(-3).join(" · ")}
+              </span>
+            ) : (
+              <span className="stage-meter__unit">um, like, you know…</span>
+            )}
           </div>
 
           <div className="stage-meter">
             <span className="stage-meter__label">
-              {scenario.keyPhraseLabel.split(" ")[0]}
+              {hasVideo ? "Presence" : "Key Phrase"}
             </span>
             <strong
-              className={`stage-meter__value${
-                liveWordUses > 0 ? " stage-meter__value--gold" : ""
+              className={`stage-meter__value stage-meter__value--sm${
+                hasVideo
+                  ? lastEyeContact
+                    ? " stage-meter__value--ok"
+                    : " stage-meter__value--warn"
+                  : liveWordUses > 0
+                  ? " stage-meter__value--gold"
+                  : ""
               }`}
             >
-              {config.wordOfDay ? liveWordUses : "—"}
+              {hasVideo
+                ? leanInActive
+                  ? "Lean in"
+                  : lastBodyAct !== "none"
+                  ? formatBodyActLabel(lastBodyAct)
+                  : lastEyeContact
+                  ? "Eye contact"
+                  : "Look up"
+                : liveWordUses > 0
+                ? "Landed ✓"
+                : "Pending"}
             </strong>
-            <span className="stage-meter__unit">uses</span>
+            <span className="stage-meter__unit">
+              {hasVideo
+                ? lastEyeContact
+                  ? "looking at room"
+                  : "check eye contact"
+                : config.wordOfDay || "optional"}
+            </span>
           </div>
 
           <div className="stage-meter">

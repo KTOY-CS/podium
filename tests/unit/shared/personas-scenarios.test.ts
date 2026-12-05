@@ -41,20 +41,32 @@ describe("shared/personas", () => {
     }
   });
 
-  it("assigns the exact voices and line colors from docs/gemini-prompts.md", () => {
-    expect(PERSONAS.tan.voice).toBe("Charon");
+  it("assigns gender- and age-matched Gemini 3.8 voices and line colors", () => {
+    expect(PERSONAS.tan.voice).toBe("Orus");
     expect(PERSONAS.tan.lineColor).toBe("#8DB4FF");
-    expect(PERSONAS.mei.voice).toBe("Leda");
+    expect(PERSONAS.mei.voice).toBe("Zephyr");
     expect(PERSONAS.mei.lineColor).toBe("#5FD6B4");
-    expect(PERSONAS.rose.voice).toBe("Sulafat");
+    expect(PERSONAS.rose.voice).toBe("Gacrux");
     expect(PERSONAS.rose.lineColor).toBe("#FF94B7");
   });
 });
 
 describe("shared/scenarios", () => {
-  it("ships all 4 built-in scenario rooms in SCENARIO_LIST", () => {
-    expect(SCENARIO_IDS).toEqual(["club", "pitch", "hotseat", "toast"]);
-    expect(SCENARIO_LIST).toHaveLength(4);
+  it("ships all 8 built-in scenario rooms including Google Hackathon Judges", () => {
+    expect(SCENARIO_IDS).toEqual([
+      "club",
+      "hackathon",
+      "pitch",
+      "hotseat",
+      "toast",
+      "boardroom",
+      "classroom",
+      "press",
+    ]);
+    expect(SCENARIO_LIST).toHaveLength(8);
+    expect(getScenario("hackathon")).toBe(SCENARIOS.hackathon);
+    expect(SCENARIOS.hackathon.forceQna).toBe(true);
+    expect(SCENARIOS.hackathon.keyPhraseLabel).toBe("Gemini Edge");
     expect(getScenario("pitch")).toBe(SCENARIOS.pitch);
   });
 

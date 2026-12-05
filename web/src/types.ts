@@ -10,7 +10,12 @@ import type {
   WindowResult,
 } from "../../shared/schemas.js";
 
-export type PracticeMode = "tableTopics" | "prepared";
+export type PracticeMode =
+  | "tableTopics"
+  | "prepared"
+  | "elevator"
+  | "rapidQna"
+  | "storytelling";
 
 export interface SessionConfig {
   mode: PracticeMode;
@@ -24,6 +29,8 @@ export interface SessionConfig {
   camera: boolean;
   sounds: boolean;
   liveRoom: boolean;
+  audioDeviceId?: string;
+  videoDeviceId?: string;
   audienceProfile?: AudienceProfile;
 }
 

@@ -9,10 +9,17 @@ export interface InteractionOutputPart {
   channels?: number;
 }
 
+export interface InteractionStepLike {
+  type?: string;
+  content?: InteractionOutputPart[];
+}
+
 export interface InteractionResponseLike {
   id?: string;
   output_text?: string;
+  output_audio?: InteractionOutputPart | null;
   outputs?: InteractionOutputPart[];
+  steps?: InteractionStepLike[];
 }
 
 export interface DecisionAnswerLike {

@@ -32,7 +32,7 @@ const DEFAULT_PERSONA_INFO: Record<PersonaId, PersonaInfoEntry> = {
     role: "Senior Evaluator & Pragmatist",
     wants: "Concrete evidence, structured points (1-2-3), deliberate pauses, steady eye contact.",
     loses: "Vague claims, filler storms (um, uh), rushing past 185 WPM, reading off notes/screens.",
-    voice: "Charon",
+    voice: "Orus",
     sheet: PERSONA_SHEETS.tan,
   },
   mei: {
@@ -41,7 +41,7 @@ const DEFAULT_PERSONA_INFO: Record<PersonaId, PersonaInfoEntry> = {
     role: "Restless Creative & Vibe Check",
     wants: "Vivid stories, physical energy, expressive hand gestures, self-aware humor, dynamic vocal pace.",
     loses: "Monotone delivery, standing frozen like a statue, long awkward silences (> 5 s), stiff corporate jargon.",
-    voice: "Leda",
+    voice: "Zephyr",
     sheet: PERSONA_SHEETS.mei,
   },
   rose: {
@@ -50,16 +50,20 @@ const DEFAULT_PERSONA_INFO: Record<PersonaId, PersonaInfoEntry> = {
     role: "Warm Mentor & Heart Listener",
     wants: "Emotional honesty, open posture, warm facial expression, personal stakes, clear takeaway.",
     loses: "Closed-off crossed arms, hiding off-frame, harsh cynicism, giving up after a stumble.",
-    voice: "Sulafat",
+    voice: "Gacrux",
     sheet: PERSONA_SHEETS.rose,
   },
 };
 
 export const SCENARIO_NAMES: Record<ScenarioId, string> = {
   club: "Classic Club — Table Topics",
+  hackathon: "Google Hackathon — Finals Judges",
   pitch: "The Seed Pitch — 3 Sceptical VCs",
   hotseat: "The Hot Seat — Job / Promo Panel",
   toast: "The Big Room — Keynote & Toast",
+  boardroom: "Executive Boardroom — C-Suite",
+  classroom: "The Classroom — Curious Students",
+  press: "Live Press — Media & Podcast",
 };
 
 export const AUDIENCE_RULES = `You design a three-person rehearsal audience for a public speaking studio.

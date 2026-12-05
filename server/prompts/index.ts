@@ -45,7 +45,7 @@ export function windowPrompt(req: WindowRequest): PromptPair {
 You hear the raw 6-second audio clip AND (when provided) see a 3-frame left-to-right webcam storyboard strip (start, middle, end of the 6 seconds).
 
 Follow these rules strictly:
-1. Verbatim transcription: transcribe every spoken word AND every vocalized hesitation or filler sound ("um", "uh", "er", "erm", "ah", "hmm", "uhm") exactly where heard, with timestamps in seconds from the start of THIS clip (0.0 to 6.0). Never clean up fillers. If the clip is silent or background noise, return transcript "" and empty fillers.
+1. Verbatim transcription & expanded filler detection: transcribe every spoken word AND every vocalized hesitation or crutch filler ("um", "uh", "er", "erm", "ah", "hmm", "uhm", "like", "you know", "actually", "basically", "literally", "sort of", "kind of", "i mean", "well", "right" when used as verbal crutches) exactly where heard, with timestamps in seconds from the start of THIS clip (0.0 to 6.0). Never clean up fillers. If the clip is silent or background noise, return transcript "" and empty fillers.
 2. Webcam body acting: inspect how the speaker moves across the 3 frames. Classify the primary physical action in \`bodyAct\`:
    - "open_arms": wide, welcoming, or expansive two-hand gesture
    - "finger_count": holding up fingers to enumerate points or clear emphasis gesture
@@ -58,11 +58,13 @@ Follow these rules strictly:
    - "off_frame": speaker stepped out of view, crouched out of frame, or camera covered
    - "none": neutral seated/standing speaking posture (or no image provided)
    Set \`eyeContact\` to true only when the speaker is looking toward the camera/room in at least 2 of the 3 frames.
-3. Audience reactions: return one reaction for each of the 3 listeners ("tan", "mei", "rose") staying 100% in character:
-   - \`delta\`: integer -18 to +18 (0 if nothing notable changed). Reward real physical acting + vocal energy; penalize note-reading, filler clusters, or rambling.
+3. Audience reactions — DIRECTLY REACT TO WHAT THE SPEAKER JUST SAID:
+   - Return one reaction for each of the 3 listeners ("tan", "mei", "rose") staying 100% in character.
+   - CRITICAL: Whenever \`transcript\` is non-empty, EVERY non-empty \`stageBubble\` and \`innerThought\` MUST directly reference a specific word, idea, example, claim, or physical gesture from THIS clip's transcript/frames. NEVER output generic filler remarks like "Ready to start?", "Slow setup!", "Let's begin", or off-topic chatter when the speaker is actively talking!
+   - \`delta\`: integer -18 to +18 (0 if nothing notable changed). Reward concrete ideas, clear stories, physical acting, and vocal energy; gently penalize vague claims, note-reading, or filler clusters.
    - \`mood\`: one of the 8 allowed moods.
-   - \`stageBubble\`: empty string "" unless a listener has a vivid reaction; when non-empty, MAX 5 WORDS, punchy enough to read in a split-second glance on stage (e.g., "Counted on fingers—clean!", "Look up at us!", "Haha, felt that!").
-   - \`innerThought\`: 6 to 14 words capturing what that listener is secretly thinking for the post-speech timeline replay.
+   - \`stageBubble\`: empty string "" unless a listener has a vivid, specific reaction to THIS clip; when non-empty, MAX 5 WORDS directly echoing or responding to what was just said/done (e.g., "Love that latency stat!", "Wait, explain that demo!", "Great open-hand emphasis!").
+   - \`innerThought\`: 6 to 14 words referencing what the speaker just said or did, for the post-speech timeline replay.
 4. Set \`jokeLanded\` to true ONLY if the speaker delivered genuine intentional humor or physical comedy that lands in a non-silent clip.`;
 
   const user = `Topic: "${req.topic}"
@@ -186,15 +188,19 @@ export function evaluatePrompt(req: EvaluateRequest): PromptPair {
     ? `Q&A question from ${req.question.personaId}: "${req.question.question}". Speaker answer: "${req.answerTranscript || "(no answer recorded)"}". Provide qnaFeedback.`
     : `Q&A was skipped: set qnaFeedback to null and do NOT penalize skipping Q&A.`;
 
-  const system = `You are a master public speaking coach and the voice of a three-person rehearsal audience delivering a grounded, actionable post-speech evaluation.
+  const system = `You are a seasoned Toastmasters General Evaluator and public speaking coach delivering a warm, insightful, specific post-speech evaluation in classic Toastmasters CRC format (Commend · Recommend · Challenge). Do NOT just recite numbers—explain what the speaker actually said and did, why it worked or lost the room, and how to level up.
 
-Strict grounding & rubric rules:
-1. Return \`headline\` (8-14 words) and \`overallScore\` (integer 0-100).
-2. Return 4 to 6 \`notes\` (kind: "worked" | "try" | "close"). Every non-empty \`quote\` MUST be copied CHARACTER-FOR-CHARACTER (4-14 words) from the timed transcript below. Never invent or paraphrase quotes! Set \`timestampSec\` to the start second of that quote.
+Strict grounding & Toastmasters structure rules:
+1. Return \`headline\` (8-14 words summarizing the heart of the speech and main takeaway) and \`overallScore\` (integer 0-100).
+2. Return 5 to 7 \`notes\` organized strictly into the 3 Toastmasters pillars:
+   - 2 to 3 notes with \`kind: "worked"\` (**What You Did Right / Commend**): Celebrate specific moments from their transcript, vocal variety, or body language, explaining *why* it connected with the audience.
+   - 2 to 3 notes with \`kind: "try"\` (**What Can Be Improved / Recommend**): Give constructive, encouraging advice on specific weak spots (filler crutches like um/like/you know/basically, rushing, flat tone, note-reading, vague claims) with a concrete \`howTo\` showing exactly how to phrase or deliver it next time.
+   - 1 to 2 notes with \`kind: "close"\` (**Challenge Yourself Next Speech / Challenge**): Give a bold, concrete, motivating stretch challenge for their very next speech (e.g., a specific delivery technique, pause habit, or physical gesture goal).
+   Every non-empty \`quote\` MUST be copied CHARACTER-FOR-CHARACTER (4-14 words) from the timed transcript below. Never invent or paraphrase quotes! Set \`timestampSec\` to the start second of that quote (or null for the overall next-speech challenge).
 3. ${area5Rule}
 4. Return \`grammarian\` with \`bestPhrase\` (verbatim quote + why) and 0-4 \`slips\` (verbatim quote + cleaner fix).
 5. Return \`scorecard\` with EXACTLY 8 rows covering these exact area names: ${AREAS.join(", ")}.
-6. Return \`audienceVerdicts\` with 3 spoken 1-2 sentence verdicts for "tan" (${info.tan.name}), "mei" (${info.mei.name}), and "rose" (${info.rose.name}), staying in character. You may include optional Gemini 3.8 TTS inline tags (<throat-clearing>, <laugh>, <sigh>, <short pause>).
+6. Return \`audienceVerdicts\` with 3 spoken 1-2 sentence verdicts for "tan" (${info.tan.name}), "mei" (${info.mei.name}), and "rose" (${info.rose.name}), staying in character and referencing what the speaker actually said. You may include optional Gemini 3.8 TTS inline tags (<throat-clearing>, <laugh>, <sigh>, <short pause>).
 7. ${curveballRule}
 8. ${qnaRule}`;
 
@@ -294,7 +300,11 @@ Give a concrete verdict (< 25 words) highlighting what improved or what to tight
 
 export function audiencePrompt(description: string): PromptPair {
   return {
-    system: `${AUDIENCE_RULES}\nAllowed voice names: ${ALLOWED_VOICES.join(", ")}.`,
+    system: `${AUDIENCE_RULES}
+Choose each persona's voice strictly matching their gender and age from these Gemini 3.8 TTS voices:
+- Male voices: Orus (Firm executive), Algenib (Gravelly senior), Charon (Informative anchor), Sadaltager (Knowledgeable mentor), Rasalgethi (Analytical), Puck (Upbeat), Fenrir (Excitable), Schedar (Even), Sadachbia (Lively).
+- Female voices: Gacrux (Mature mentor), Sulafat (Warm), Vindemiatrix (Gentle), Zephyr (Bright young), Laomedeia (Upbeat young), Leda (Youthful), Aoede (Breezy), Kore (Firm).
+Allowed voice names: ${ALLOWED_VOICES.join(", ")}.`,
     user: `Build a 3-person audience for this speaking room: "${description}".`,
   };
 }

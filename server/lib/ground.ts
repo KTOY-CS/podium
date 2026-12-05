@@ -1,4 +1,5 @@
-const SOUND_FILLER_RE = /\b(um+|uh+|uhm+|er+|erm+|ah+|hmm+)\b/gi;
+const SOUND_FILLER_RE =
+  /\b(um+|uh+|uhm+|er+|erm+|ah+|hmm+|you know|sort of|kind of|i mean|so yeah|okay so|actually|basically|literally)\b/gi;
 
 export function stripVocalTags(text: string): string {
   return text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();

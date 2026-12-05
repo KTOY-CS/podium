@@ -16,6 +16,7 @@ import {
 import { TIMING_PRESETS } from "../../../shared/timing";
 import { fetchTopic, postAudience } from "../api";
 import { Persona, type Pose } from "../components/Persona";
+import { ScenarioIcon } from "../components/ScenarioIcon";
 import type { PracticeMode, SessionConfig } from "../types";
 import "./SetupPage.css";
 
@@ -25,6 +26,7 @@ export interface SetupPageProps {
   healthLoading: boolean;
   autoFetchTopic?: boolean;
   onStart: (config: SessionConfig) => void;
+  onHome?: () => void;
 }
 
 const QUICK_AUDIENCE_CHIPS = [
@@ -112,6 +114,7 @@ export function SetupPage({
   healthLoading,
   autoFetchTopic = false,
   onStart,
+  onHome,
 }: SetupPageProps) {
   const [scenarioId, setScenarioId] = useState<ScenarioId>(
     initialConfig.scenarioId
@@ -150,6 +153,21 @@ export function SetupPage({
   const [checkingDevices, setCheckingDevices] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
+  const [audioDeviceId, setAudioDeviceId] = useState(
+    initialConfig.audioDeviceId ?? ""
+  );
+  const [videoDeviceId, setVideoDeviceId] = useState(
+    initialConfig.videoDeviceId ?? ""
+  );
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceInfo, setDeviceInfo] = useState<{
+    audioLabel: string;
+    audioState: string;
+    videoLabel: string;
+    videoState: string;
+    audioCtxState: string;
+  } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -176,6 +194,7 @@ export function SetupPage({
       videoRef.current.srcObject = null;
     }
     setMicLevel(0);
+    setDeviceInfo(null);
     setCheckingDevices(false);
   }, []);
 
@@ -242,6 +261,18 @@ export function SetupPage({
     if (nextMode === "prepared") {
       setPresetId("prepared");
       setCurveball(false);
+    } else if (nextMode === "elevator") {
+      setPresetId("tableTopics");
+      setCurveball(false);
+      setQna(false);
+    } else if (nextMode === "rapidQna") {
+      setPresetId("tableTopics");
+      setQna(true);
+      setCurveball(true);
+    } else if (nextMode === "storytelling") {
+      setPresetId("pitch");
+      setCurveball(true);
+      setCamera(true);
     } else {
       setPresetId(SCENARIOS[scenarioId].defaultPresetId);
     }
@@ -269,89 +300,141 @@ export function SetupPage({
     }
   };
 
+  const startDeviceCheck = useCallback(
+    async (nextAudioId?: string, nextVideoId?: string) => {
+      stopDeviceCheck();
+      setDeviceError(null);
+      setCheckingDevices(true);
+
+      const useAudioId = nextAudioId ?? audioDeviceId;
+      const useVideoId = nextVideoId ?? videoDeviceId;
+
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error("This browser does not support mic/camera access.");
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: false,
+            autoGainControl: true,
+            ...(useAudioId ? { deviceId: { exact: useAudioId } } : {}),
+          },
+          video: camera
+            ? {
+                width: { ideal: 640 },
+                height: { ideal: 480 },
+                ...(useVideoId
+                  ? { deviceId: { exact: useVideoId } }
+                  : { facingMode: "user" }),
+              }
+            : false,
+        });
+
+        streamRef.current = stream;
+
+        const audioTrack = stream.getAudioTracks()[0];
+        const videoTrack = stream.getVideoTracks()[0];
+
+        if (navigator.mediaDevices.enumerateDevices) {
+          const all = await navigator.mediaDevices.enumerateDevices();
+          setAudioDevices(all.filter((d) => d.kind === "audioinput"));
+          setVideoDevices(all.filter((d) => d.kind === "videoinput"));
+        }
+
+        if (camera && videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.onloadedmetadata = () => {
+            void videoRef.current?.play().catch(() => {});
+          };
+          void videoRef.current.play().catch(() => {});
+        }
+
+        let ctxState = "unavailable";
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          if (ctx.state === "suspended") {
+            await ctx.resume().catch(() => {});
+          }
+          ctxState = ctx.state;
+          audioCtxRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          const silentGain = ctx.createGain();
+          silentGain.gain.value = 0;
+          source.connect(analyser);
+          analyser.connect(silentGain);
+          silentGain.connect(ctx.destination);
+
+          const data = new Uint8Array(analyser.fftSize);
+          const tick = () => {
+            if (!audioCtxRef.current) return;
+            analyser.getByteTimeDomainData(data);
+            let sumSq = 0;
+            for (let i = 0; i < data.length; i++) {
+              const centered = (data[i] - 128) / 128;
+              sumSq += centered * centered;
+            }
+            const rms = Math.sqrt(sumSq / data.length);
+            const pct = Math.min(100, Math.round(rms * 380));
+            setMicLevel(pct);
+            rafRef.current = requestAnimationFrame(tick);
+          };
+          rafRef.current = requestAnimationFrame(tick);
+        }
+
+        setDeviceInfo({
+          audioLabel: audioTrack?.label || "Unknown mic",
+          audioState: audioTrack
+            ? `${audioTrack.readyState}${audioTrack.muted ? " (muted)" : ""}`
+            : "none",
+          videoLabel: videoTrack?.label || (camera ? "No camera track" : "Camera off"),
+          videoState: videoTrack
+            ? `${videoTrack.readyState}${videoTrack.muted ? " (muted)" : ""}`
+            : "off",
+          audioCtxState: ctxState,
+        });
+      } catch (err) {
+        stopDeviceCheck();
+        setDeviceError(
+          err instanceof Error
+            ? err.message
+            : "Could not access microphone or camera."
+        );
+      }
+    },
+    [audioDeviceId, camera, stopDeviceCheck, videoDeviceId]
+  );
+
   const handleToggleDeviceCheck = async () => {
     if (checkingDevices) {
       stopDeviceCheck();
       return;
     }
-
-    setDeviceError(null);
-    setCheckingDevices(true);
-
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("This browser does not support mic/camera access.");
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: true,
-        },
-        video: camera
-          ? { width: { ideal: 320 }, height: { ideal: 180 }, facingMode: "user" }
-          : false,
-      });
-
-      streamRef.current = stream;
-
-      if (camera && videoRef.current) {
-        videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
-      }
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        source.connect(analyser);
-
-        const data = new Uint8Array(analyser.fftSize);
-        const tick = () => {
-          if (!audioCtxRef.current) return;
-          analyser.getByteTimeDomainData(data);
-          let sumSq = 0;
-          for (let i = 0; i < data.length; i++) {
-            const centered = (data[i] - 128) / 128;
-            sumSq += centered * centered;
-          }
-          const rms = Math.sqrt(sumSq / data.length);
-          const pct = Math.min(100, Math.round(rms * 380));
-          setMicLevel(pct);
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-      }
-    } catch (err) {
-      stopDeviceCheck();
-      setDeviceError(
-        err instanceof Error
-          ? err.message
-          : "Could not access microphone or camera."
-      );
-    }
+    await startDeviceCheck();
   };
 
-  // Re-attach video stream once the <video> element mounts during device check
+  // Re-attach video stream once the <video> element mounts or stream changes
   useEffect(() => {
     if (checkingDevices && camera && streamRef.current && videoRef.current) {
       if (videoRef.current.srcObject !== streamRef.current) {
         videoRef.current.srcObject = streamRef.current;
+        videoRef.current.onloadedmetadata = () => {
+          void videoRef.current?.play().catch(() => {});
+        };
         void videoRef.current.play().catch(() => {});
       }
     }
-  }, [checkingDevices, camera]);
+  }, [checkingDevices, camera, deviceInfo]);
 
-  const canStart = topic.trim().length > 0 && wordOfDay.trim().length > 0;
+  const canStart = topic.trim().length > 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const launchStage = () => {
     if (!canStart) return;
     stopDeviceCheck();
 
@@ -371,8 +454,15 @@ export function SetupPage({
       camera,
       sounds,
       liveRoom,
+      audioDeviceId: audioDeviceId || undefined,
+      videoDeviceId: videoDeviceId || undefined,
       audienceProfile: effectiveAudience,
     });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    launchStage();
   };
 
   // Build preview list for the right panel
@@ -415,10 +505,22 @@ export function SetupPage({
   return (
     <div className="setup-page">
       <header className="setup-header">
-        <div className="setup-brand">
-          <PodiumLogo />
-          <span className="setup-brand__name">Podium</span>
-        </div>
+        {onHome ? (
+          <button
+            type="button"
+            className="setup-brand setup-brand--btn"
+            onClick={onHome}
+            title="Back to Podium home"
+          >
+            <PodiumLogo />
+            <span className="setup-brand__name">Podium</span>
+          </button>
+        ) : (
+          <div className="setup-brand">
+            <PodiumLogo />
+            <span className="setup-brand__name">Podium</span>
+          </div>
+        )}
 
         <div
           className={`setup-health ${healthClass}`}
@@ -431,19 +533,117 @@ export function SetupPage({
         </div>
       </header>
 
-      <section className="setup-hero">
-        <h1 className="setup-hero__title">
-          Rehearse in front of a room that reacts.
-        </h1>
-        <p className="setup-hero__subtitle">
-          Practice with both voice and webcam body language in front of three
-          expressive listeners who lean in, take notes, or reach for their
-          phones in real time.
-        </p>
+      <section className="setup-hero setup-hero--split">
+        <div className="setup-hero__copy">
+          <span className="setup-hero__eyebrow">
+            Voice + Webcam Body-Language Studio
+          </span>
+          <h1 className="setup-hero__title">
+            Rehearse in front of a room that{" "}
+            <span className="setup-hero__accent">reacts.</span>
+          </h1>
+          <p className="setup-hero__subtitle">
+            Step onto a virtual stage with live voice and webcam body-language
+            coaching. Three expressive listeners lean in, laugh, or check their
+            phones in real time—then deliver a grounded Toastmasters evaluation.
+          </p>
+
+          <div className="setup-hero__actions">
+            <button
+              type="button"
+              className="setup-cta setup-cta--hero"
+              disabled={!canStart}
+              onClick={launchStage}
+            >
+              Start rehearsing now →
+            </button>
+            <button
+              type="button"
+              className="setup-hero__secondary"
+              onClick={() => {
+                document
+                  .getElementById("setup-scenarios")
+                  ?.scrollIntoView({ behavior: "smooth" });
+              }}
+            >
+              Pick a room &amp; customize
+            </button>
+          </div>
+
+          <div className="setup-journey" aria-label="How Podium works">
+            <div className="setup-journey__step">
+              <span className="setup-journey__num">1</span>
+              <span>Pick your stage &amp; audience</span>
+            </div>
+            <div className="setup-journey__step">
+              <span className="setup-journey__num">2</span>
+              <span>Speak &amp; act on webcam</span>
+            </div>
+            <div className="setup-journey__step">
+              <span className="setup-journey__num">3</span>
+              <span>Get Toastmasters coaching</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Live Spotlight Audience Preview */}
+        <div className="hero-stage" aria-label="Live audience preview">
+          <div className="hero-stage__topbar">
+            <span className="hero-stage__pill">
+              <ScenarioIcon
+                scenarioId={scenarioId}
+                className="hero-stage__pill-icon"
+              />
+              {customAudience ? customAudience.room : scenario.name}
+            </span>
+            <span className="hero-stage__live-tag">Live reactions</span>
+          </div>
+
+          <div className="hero-stage__row">
+            {previewPersonas.map((p, idx) => {
+              const sampleBubbles = [
+                "Prove that point!",
+                "Love that gesture!",
+                "Felt that story!",
+              ];
+              return (
+                <div key={p.slot} className="hero-stage__seat">
+                  <span className="hero-stage__bubble">
+                    {sampleBubbles[idx]}
+                  </span>
+                  <Persona
+                    personaId={p.slot}
+                    pose={PREVIEW_POSES[p.slot]}
+                    colorOverrides={p.colors}
+                    title={p.name}
+                    className="hero-stage__svg"
+                  />
+                  <span className="hero-stage__name">{p.name}</span>
+                  <span className="hero-stage__role">{p.role}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hero-stage__footer">
+            <span>🎤 Real-time fillers &amp; pace</span>
+            <span>📷 Body-language cues</span>
+            <span>🔔 Toastmasters timing bell</span>
+          </div>
+        </div>
       </section>
 
-      <section className="setup-scenarios" aria-label="Scenario rooms">
-        <p className="setup-section-label">One-click scenario rooms</p>
+      <section
+        id="setup-scenarios"
+        className="setup-scenarios"
+        aria-label="Scenario rooms"
+      >
+        <div className="setup-section-head">
+          <p className="setup-section-label">Choose your stage</p>
+          <span className="setup-section-hint">
+            Selecting a room sets your audience, prompt, and timing automatically
+          </span>
+        </div>
         <div className="setup-scenario-grid">
           {SCENARIO_LIST.map((room) => {
             const active = room.id === scenarioId;
@@ -457,16 +657,26 @@ export function SetupPage({
               <button
                 key={room.id}
                 type="button"
-                className={`scenario-card${active ? " scenario-card--active" : ""}`}
+                className={`scenario-card scenario-card--${room.id}${
+                  active ? " scenario-card--active" : ""
+                }`}
                 aria-pressed={active}
                 onClick={() => handleSelectScenario(room.id)}
               >
-                <div className="scenario-card__top">
-                  <span className="scenario-card__title">
-                    {shortTitle || room.name}
+                <div className="scenario-card__header">
+                  <span
+                    className={`scenario-card__icon-wrap scenario-card__icon-wrap--${room.id}`}
+                  >
+                    <ScenarioIcon
+                      scenarioId={room.id}
+                      className="scenario-card__icon"
+                    />
                   </span>
                   <span className="scenario-card__tag">{timingBadge}</span>
                 </div>
+                <span className="scenario-card__title">
+                  {shortTitle || room.name}
+                </span>
                 <span className="scenario-card__subtitle">
                   {tagline ? `${tagline} — ${room.subtitle}` : room.subtitle}
                 </span>
@@ -484,45 +694,56 @@ export function SetupPage({
           </div>
 
           <div
-            className="practice-radios"
+            className="practice-radios practice-radios--expanded"
             role="radiogroup"
             aria-label="Practice type"
           >
-            <label
-              className={`practice-radio${
-                mode === "tableTopics" ? " practice-radio--selected" : ""
-              }`}
-            >
-              <input
-                type="radio"
-                name="practiceMode"
-                value="tableTopics"
-                checked={mode === "tableTopics"}
-                onChange={() => handleModeChange("tableTopics")}
-              />
-              <span className="practice-radio__title">Table Topics</span>
-              <span className="practice-radio__desc">
-                Impromptu thinking on your feet with optional curveballs.
-              </span>
-            </label>
-
-            <label
-              className={`practice-radio${
-                mode === "prepared" ? " practice-radio--selected" : ""
-              }`}
-            >
-              <input
-                type="radio"
-                name="practiceMode"
-                value="prepared"
-                checked={mode === "prepared"}
-                onChange={() => handleModeChange("prepared")}
-              />
-              <span className="practice-radio__title">Prepared Speech</span>
-              <span className="practice-radio__desc">
-                5–7 min rehearsal run with curveballs turned off.
-              </span>
-            </label>
+            {(
+              [
+                {
+                  id: "tableTopics" as const,
+                  title: "Table Topics",
+                  desc: "Impromptu 1–2 min thinking on your feet with optional curveballs.",
+                },
+                {
+                  id: "prepared" as const,
+                  title: "Prepared Speech",
+                  desc: "5–7 min structured rehearsal run with curveballs off.",
+                },
+                {
+                  id: "elevator" as const,
+                  title: "Elevator Pitch",
+                  desc: "High-impact 1–2 min sprint focused on hook, proof, and ask.",
+                },
+                {
+                  id: "rapidQna" as const,
+                  title: "Rapid-Fire Q&A",
+                  desc: "Short opening + guaranteed tough pushback from the front row.",
+                },
+                {
+                  id: "storytelling" as const,
+                  title: "Story & Body Acting",
+                  desc: "2–3 min expressive delivery with webcam gestures & punchlines.",
+                },
+              ] as const
+            ).map((opt) => (
+              <label
+                key={opt.id}
+                className={`practice-radio${
+                  mode === opt.id ? " practice-radio--selected" : ""
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="practiceMode"
+                  value={opt.id}
+                  checked={mode === opt.id}
+                  onChange={() => handleModeChange(opt.id)}
+                />
+                <span className="practice-radio__title">{opt.title}</span>
+                <span className="practice-radio__desc">{opt.desc}</span>
+              </label>
+            ))}
           </div>
 
           <div className="setup-field">
@@ -748,6 +969,62 @@ export function SetupPage({
                 </div>
               )}
               <div>
+                {(audioDevices.length > 0 || (camera && videoDevices.length > 0)) && (
+                  <div className="device-check__pickers">
+                    {audioDevices.length > 0 && (
+                      <label className="device-check__picker-label">
+                        <span>Microphone</span>
+                        <select
+                          className="device-check__select"
+                          value={audioDeviceId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAudioDeviceId(val);
+                            void startDeviceCheck(val, videoDeviceId);
+                          }}
+                        >
+                          <option value="">System default microphone</option>
+                          {audioDevices.map((d, i) => (
+                            <option key={d.deviceId || i} value={d.deviceId}>
+                              {d.label || `Microphone ${i + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {camera && videoDevices.length > 0 && (
+                      <label className="device-check__picker-label">
+                        <span>Camera</span>
+                        <select
+                          className="device-check__select"
+                          value={videoDeviceId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setVideoDeviceId(val);
+                            void startDeviceCheck(audioDeviceId, val);
+                          }}
+                        >
+                          <option value="">System default camera</option>
+                          {videoDevices.map((d, i) => (
+                            <option key={d.deviceId || i} value={d.deviceId}>
+                              {d.label || `Camera ${i + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+                {deviceInfo && (
+                  <p className="device-check__diag">
+                    Active mic: <strong>{deviceInfo.audioLabel}</strong> ({deviceInfo.audioState}, audio: {deviceInfo.audioCtxState})
+                    {camera && (
+                      <>
+                        {" · "}Active cam: <strong>{deviceInfo.videoLabel}</strong> ({deviceInfo.videoState})
+                      </>
+                    )}
+                  </p>
+                )}
                 <div className="device-check__meter-label">
                   <span>Microphone level</span>
                   <span>{micLevel}%</span>

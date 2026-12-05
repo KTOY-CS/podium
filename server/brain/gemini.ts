@@ -109,6 +109,16 @@ function isThinkingRejectedError(err: unknown): boolean {
   );
 }
 
+function isModelUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes("404") ||
+    msg.includes("no longer available") ||
+    msg.includes("not found") ||
+    msg.includes("deprecated")
+  );
+}
+
 function parseSampleRateFromMime(mimeType?: string): number {
   if (!mimeType) return 24000;
   const match = mimeType.match(/rate=(\d+)/i);
@@ -144,6 +154,7 @@ function expectedScoreFromAnswer(answer: DecisionAnswerLike | undefined): number
 export class GeminiBrain implements Brain {
   readonly name = "gemini" as const;
   private readonly noThinkingModels = new Set<string>();
+  private readonly modelFallbacks = new Map<string, string>();
 
   constructor(
     private readonly client: GenAIClientLike,
@@ -158,23 +169,36 @@ export class GeminiBrain implements Brain {
     >
   ) {}
 
+  private resolveModel(model: string): string {
+    return this.modelFallbacks.get(model) ?? model;
+  }
+
+  private nextFallbackModel(failedModel: string): string | null {
+    if (failedModel !== this.env.GEMINI_FAST_MODEL) {
+      return this.env.GEMINI_FAST_MODEL;
+    }
+    return null;
+  }
+
   private async callInteraction(
     params: Record<string, unknown>,
-    model: string,
+    requestedModel: string,
     timeoutMs: number,
     thinkingLevel?: "minimal" | "low" | "medium"
   ): Promise<InteractionResponseLike> {
+    const model = this.resolveModel(requestedModel);
+    const activeParams = { ...params, model };
     const includeThinking =
       Boolean(thinkingLevel) && !this.noThinkingModels.has(model);
 
     const payload = includeThinking
       ? {
-          ...params,
+          ...activeParams,
           generation_config: {
             thinking_level: thinkingLevel,
           },
         }
-      : params;
+      : activeParams;
 
     try {
       return await this.client.interactions.create(payload, {
@@ -183,9 +207,21 @@ export class GeminiBrain implements Brain {
     } catch (err) {
       if (includeThinking && isThinkingRejectedError(err)) {
         this.noThinkingModels.add(model);
-        return await this.client.interactions.create(params, {
+        return await this.client.interactions.create(activeParams, {
           signal: AbortSignal.timeout(timeoutMs),
         });
+      }
+      if (isModelUnavailableError(err)) {
+        const fallback = this.nextFallbackModel(model);
+        if (fallback && fallback !== model) {
+          this.modelFallbacks.set(requestedModel, fallback);
+          return await this.callInteraction(
+            params,
+            fallback,
+            timeoutMs,
+            thinkingLevel
+          );
+        }
       }
       throw err;
     }
@@ -245,12 +281,11 @@ export class GeminiBrain implements Brain {
     );
   }
 
-  private async calibrateWithDecisions(
-    evalModel: EvaluationModel,
+  private async fetchDecisionScores(
     req: EvaluateRequest
-  ): Promise<{ model: EvaluationModel; calibrated: boolean }> {
+  ): Promise<Record<string, DecisionAnswerLike> | null> {
     if (!this.client.decisions) {
-      return { model: evalModel, calibrated: false };
+      return null;
     }
 
     const transcript = req.windows
@@ -260,7 +295,7 @@ export class GeminiBrain implements Brain {
       .trim();
 
     if (!transcript) {
-      return { model: evalModel, calibrated: false };
+      return null;
     }
 
     const questions: Record<string, unknown> = {};
@@ -296,57 +331,63 @@ export class GeminiBrain implements Brain {
           questions,
         },
         this.env.GEMINI_API_VERSION || "v1beta",
-        { signal: AbortSignal.timeout(12_000) }
+        { signal: AbortSignal.timeout(3_500) }
       );
 
-      if (!res.answers) {
-        return { model: evalModel, calibrated: false };
-      }
-
-      const calibratedScores: number[] = [];
-      const rowByArea = new Map(evalModel.scorecard.map((r) => [r.area, r]));
-
-      const updatedScorecard = AREAS.map((area, idx) => {
-        const existing = rowByArea.get(area) ?? {
-          area,
-          score: 3,
-          note: "Solid baseline.",
-        };
-        const decisionScore = expectedScoreFromAnswer(res.answers?.[`area_${idx}`]);
-        if (decisionScore !== null) {
-          calibratedScores.push(decisionScore);
-          const blended = Math.round((existing.score + decisionScore) / 2);
-          return {
-            ...existing,
-            score: Math.max(1, Math.min(5, blended)),
-          };
-        }
-        return existing;
-      });
-
-      if (calibratedScores.length === 0) {
-        return { model: evalModel, calibrated: false };
-      }
-
-      const avg1to5 =
-        calibratedScores.reduce((a, b) => a + b, 0) / calibratedScores.length;
-      const decisionOverall = Math.round(((avg1to5 - 1) / 4) * 100);
-      const blendedOverall = Math.round(
-        (evalModel.overallScore + decisionOverall) / 2
-      );
-
-      return {
-        model: {
-          ...evalModel,
-          overallScore: Math.max(0, Math.min(100, blendedOverall)),
-          scorecard: updatedScorecard,
-        },
-        calibrated: true,
-      };
+      return res.answers ?? null;
     } catch {
-      // Gracefully skip calibrated decision API if unavailable
+      return null;
+    }
+  }
+
+  private applyDecisionScores(
+    evalModel: EvaluationModel,
+    answers: Record<string, DecisionAnswerLike> | null
+  ): { model: EvaluationModel; calibrated: boolean } {
+    if (!answers) {
       return { model: evalModel, calibrated: false };
     }
+
+    const calibratedScores: number[] = [];
+    const rowByArea = new Map(evalModel.scorecard.map((r) => [r.area, r]));
+
+    const updatedScorecard = AREAS.map((area, idx) => {
+      const existing = rowByArea.get(area) ?? {
+        area,
+        score: 3,
+        note: "Solid baseline.",
+      };
+      const decisionScore = expectedScoreFromAnswer(answers[`area_${idx}`]);
+      if (decisionScore !== null) {
+        calibratedScores.push(decisionScore);
+        const blended = Math.round((existing.score + decisionScore) / 2);
+        return {
+          ...existing,
+          score: Math.max(1, Math.min(5, blended)),
+        };
+      }
+      return existing;
+    });
+
+    if (calibratedScores.length === 0) {
+      return { model: evalModel, calibrated: false };
+    }
+
+    const avg1to5 =
+      calibratedScores.reduce((a, b) => a + b, 0) / calibratedScores.length;
+    const decisionOverall = Math.round(((avg1to5 - 1) / 4) * 100);
+    const blendedOverall = Math.round(
+      (evalModel.overallScore + decisionOverall) / 2
+    );
+
+    return {
+      model: {
+        ...evalModel,
+        overallScore: Math.max(0, Math.min(100, blendedOverall)),
+        scorecard: updatedScorecard,
+      },
+      calibrated: true,
+    };
   }
 
   async topic(scenarioId: ScenarioId = "club"): Promise<TopicModel> {
@@ -413,8 +454,10 @@ export class GeminiBrain implements Brain {
 
   async evaluate(req: EvaluateRequest): Promise<Evaluation> {
     const { system, user } = evaluatePrompt(req);
+    const hasTranscript = req.windows.some((w) => w.transcript.trim().length > 0);
     const input: InputPart[] = [{ type: "text", text: user }];
-    if (req.speechWavBase64 && req.durationSec < 480) {
+    // Only upload full raw WAV if no window transcripts exist; otherwise text + measured telemetry is 4x faster
+    if (!hasTranscript && req.speechWavBase64 && req.durationSec < 480) {
       input.push({
         type: "audio",
         data: req.speechWavBase64,
@@ -422,17 +465,31 @@ export class GeminiBrain implements Brain {
       });
     }
 
-    const rawEval = await this.structuredJson({
-      model: this.env.GEMINI_EVAL_MODEL,
+    const evalModel =
+      this.env.GEMINI_EVAL_MODEL === "gemini-4-argon"
+        ? this.env.GEMINI_FAST_MODEL
+        : this.env.GEMINI_EVAL_MODEL;
+
+    const rawEvalPromise = this.structuredJson({
+      model: evalModel,
       system,
       input,
       schema: EvaluationModelZ,
-      timeoutMs: 45_000,
-      thinkingLevel: "low",
+      timeoutMs: 25_000,
+      thinkingLevel: "minimal",
     });
 
-    const { model: maybeCalibrated, calibrated } =
-      await this.calibrateWithDecisions(rawEval, req);
+    const decisionPromise = this.fetchDecisionScores(req);
+
+    const [rawEval, decisionScores] = await Promise.all([
+      rawEvalPromise,
+      decisionPromise,
+    ]);
+
+    const { model: maybeCalibrated, calibrated } = this.applyDecisionScores(
+      rawEval,
+      decisionScores
+    );
 
     return postEvaluation(maybeCalibrated, req, calibrated);
   }
@@ -512,15 +569,23 @@ export class GeminiBrain implements Brain {
       {
         model,
         response_modalities: ["audio"],
+        generation_config: {
+          speech_config: [{ voice: req.voice, language: "en-US" }],
+        },
         input: [
           {
-            type: "text",
-            text: req.text,
-            annotations: [
+            type: "user_input",
+            content: [
               {
-                type: "speech_metadata",
-                speaker: req.voice,
-                style: req.style,
+                type: "text",
+                text: req.text,
+                annotations: [
+                  {
+                    type: "speech_metadata",
+                    speaker: req.voice,
+                    style: req.style,
+                  },
+                ],
               },
             ],
           },
@@ -529,9 +594,36 @@ export class GeminiBrain implements Brain {
       { signal: AbortSignal.timeout(20_000) }
     );
 
-    const audioPart = res.outputs?.find(
-      (p) => p.type === "audio" && typeof p.data === "string" && p.data.length > 0
-    );
+    let audioPart =
+      res.output_audio &&
+      typeof res.output_audio.data === "string" &&
+      res.output_audio.data.length > 0
+        ? res.output_audio
+        : undefined;
+
+    if (!audioPart && Array.isArray(res.steps)) {
+      for (const step of res.steps) {
+        if (step.type === "model_output" && Array.isArray(step.content)) {
+          const found = step.content.find(
+            (p) =>
+              p.type === "audio" &&
+              typeof p.data === "string" &&
+              p.data.length > 0
+          );
+          if (found) {
+            audioPart = found;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!audioPart && Array.isArray(res.outputs)) {
+      audioPart = res.outputs.find(
+        (p) =>
+          p.type === "audio" && typeof p.data === "string" && p.data.length > 0
+      );
+    }
 
     if (!audioPart?.data) {
       return null;

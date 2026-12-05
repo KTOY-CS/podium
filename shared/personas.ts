@@ -53,7 +53,7 @@ export const PERSONAS: Record<PersonaId, PersonaSpec> = {
       "Concrete evidence, 1-2-3 structure, deliberate pauses, eye contact.",
     loses:
       "Vague claims, um/uh filler storms, >185 WPM, reading off notes.",
-    voice: "Charon",
+    voice: "Orus",
     fallbackPitch: 0.88,
     fallbackRate: 0.96,
     colors: {
@@ -74,7 +74,7 @@ export const PERSONAS: Record<PersonaId, PersonaSpec> = {
       "Vivid stories, physical energy, hand gestures, humor, dynamic pace.",
     loses:
       "Monotone delivery, frozen posture, >5s silences, corporate jargon.",
-    voice: "Leda",
+    voice: "Zephyr",
     fallbackPitch: 1.12,
     fallbackRate: 1.06,
     colors: {
@@ -95,9 +95,9 @@ export const PERSONAS: Record<PersonaId, PersonaSpec> = {
       "Emotional honesty, open posture, warm expression, clear takeaway.",
     loses:
       "Crossed arms, hiding off-frame, cynicism, giving up on a stumble.",
-    voice: "Sulafat",
-    fallbackPitch: 1.03,
-    fallbackRate: 0.95,
+    voice: "Gacrux",
+    fallbackPitch: 1.0,
+    fallbackRate: 0.94,
     colors: {
       top: "#8C3B63",
       accent: "#FF94B7",

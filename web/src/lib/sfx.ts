@@ -168,7 +168,20 @@ export class SoundEffects {
     }
   }
 
-  /** Clean resonant overtime bell. */
+  /** Bright metallic desk bell ring when allotted time ends (Red card / Q&A end). */
+  playEndBell(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    try {
+      this.triggerBellStrike(ctx, ctx.currentTime, 1.0);
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  /** Urgent double-ring desk bell when entering overtime. */
   playOvertimeBell(): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
@@ -176,29 +189,39 @@ export class SoundEffects {
 
     try {
       const now = ctx.currentTime;
-      const partials = [
-        { freq: 880, gain: 0.14, decay: 1.15 },
-        { freq: 1768, gain: 0.07, decay: 0.85 },
-        { freq: 2637, gain: 0.035, decay: 0.55 },
-      ];
-
-      for (const p of partials) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(p.freq, now);
-
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(p.gain, now + 0.008);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + p.decay);
-
-        osc.connect(g);
-        g.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + p.decay + 0.04);
-      }
+      this.triggerBellStrike(ctx, now, 1.0);
+      this.triggerBellStrike(ctx, now + 0.34, 1.05);
     } catch {
       // Safe no-op
+    }
+  }
+
+  private triggerBellStrike(
+    ctx: AudioContext,
+    startTime: number,
+    scale: number
+  ): void {
+    const partials = [
+      { freq: 1046.5, gain: 0.24 * scale, decay: 1.55 },
+      { freq: 2098, gain: 0.13 * scale, decay: 1.15 },
+      { freq: 3142, gain: 0.075 * scale, decay: 0.8 },
+      { freq: 4220, gain: 0.04 * scale, decay: 0.45 },
+    ];
+
+    for (const p of partials) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(p.freq, startTime);
+
+      g.gain.setValueAtTime(0.0001, startTime);
+      g.gain.linearRampToValueAtTime(p.gain, startTime + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, startTime + p.decay);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + p.decay + 0.05);
     }
   }
 

@@ -157,6 +157,7 @@ export function JudgesPanel({
         setActiveIndex(i);
 
         if (!mutedRef.current) {
+          const startedAt = performance.now();
           await speak(judge.verdictRaw, {
             voice: judge.voice,
             style: judge.style,
@@ -172,6 +173,14 @@ export function JudgesPanel({
               setSpeakingPersonaId(null);
             },
           });
+          // If muted mid-verdict, give the viewer a brief beat to read the caption before advancing
+          if (!signal.aborted && mutedRef.current) {
+            const elapsed = performance.now() - startedAt;
+            const remaining = Math.max(0, (reduced ? 700 : 1400) - elapsed);
+            if (remaining > 0) {
+              await delay(remaining, signal);
+            }
+          }
         } else {
           await delay(reduced ? 900 : 2100, signal);
         }

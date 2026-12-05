@@ -39,8 +39,9 @@ import type {
   WindowResult,
 } from "../../../shared/schemas";
 import {
+  CRUTCH_FILLERS,
   SOUND_FILLERS,
-  countSoundFillers,
+  countAllFillers,
   countWords,
   isFormOf,
   stripVocalTags,
@@ -80,7 +81,10 @@ const POSITIVE_BODY_ACTS = new Set<BodyAct>([
   "nod_emphasis",
 ]);
 
-const FILLER_WORD_SET = new Set<string>(SOUND_FILLERS);
+const FILLER_WORD_SET = new Set<string>([
+  ...SOUND_FILLERS,
+  ...CRUTCH_FILLERS.filter((f) => !f.includes(" ")),
+]);
 
 const RETAKE_MAX_SEC = 30;
 
@@ -138,11 +142,11 @@ function formatBodyActLabel(act: BodyAct): string {
 function noteKindLabel(kind: EvaluationNote["kind"]): string {
   switch (kind) {
     case "worked":
-      return "What worked";
+      return "What You Did Right";
     case "try":
-      return "Try next time";
+      return "What Can Be Improved";
     case "close":
-      return "Takeaway";
+      return "Next-Speech Challenge";
   }
 }
 
@@ -356,7 +360,7 @@ function TakeTwoPanel({ note, result }: RetakePanelProps) {
       const transcriptText = winRes.transcript.trim();
       const fillerCount = Math.max(
         winRes.fillers.length,
-        countSoundFillers(transcriptText).total
+        countAllFillers(transcriptText).total
       );
       const retakeWords = countWords(transcriptText);
       const retakeWpm = wordsPerMinute(
@@ -574,6 +578,7 @@ export function ReviewPage({
   const [numbersOnly, setNumbersOnly] = useState<boolean>(false);
   const [retryToken, setRetryToken] = useState<number>(0);
   const [waitingIdx, setWaitingIdx] = useState<number>(0);
+  const [evalWaitSec, setEvalWaitSec] = useState<number>(0);
 
   const [showPanel, setShowPanel] = useState<boolean>(false);
   const [speakingEval, setSpeakingEval] = useState<boolean>(false);
@@ -619,6 +624,136 @@ export function ReviewPage({
   const peakMoment = evaluation?.peakMoment ?? deterministicHighlights.peakMoment;
   const cliffMoment =
     evaluation?.cliffMoment ?? deterministicHighlights.cliffMoment;
+
+  // Build rich multi-type Replay Moments for one-click video jumping
+  const replayMoments = useMemo(() => {
+    const items: Array<{
+      id: string;
+      kind:
+        | "peak"
+        | "cliff"
+        | "laugh"
+        | "gesture"
+        | "pause"
+        | "filler"
+        | "curveball"
+        | "wod";
+      tag: string;
+      label: string;
+      timeSec: number;
+    }> = [];
+
+    if (peakMoment) {
+      items.push({
+        id: "peak",
+        kind: "peak",
+        tag: `🔥 Peak Moment · ${formatClock(peakMoment.timeSec)} (+${peakMoment.delta})`,
+        label: peakMoment.label,
+        timeSec: peakMoment.timeSec,
+      });
+    }
+    if (cliffMoment) {
+      items.push({
+        id: "cliff",
+        kind: "cliff",
+        tag: `📉 Lost the Room · ${formatClock(cliffMoment.timeSec)} (${cliffMoment.delta})`,
+        label: cliffMoment.label,
+        timeSec: cliffMoment.timeSec,
+      });
+    }
+
+    const laughWin = result.speechWindows.find((w) => w.jokeLanded);
+    if (laughWin) {
+      items.push({
+        id: "laugh",
+        kind: "laugh",
+        tag: `😂 Best Laugh · ${formatClock(laughWin.startSec)}`,
+        label: laughWin.transcript.slice(0, 64) || "Audience laughed",
+        timeSec: laughWin.startSec,
+      });
+    }
+
+    const gestureWin = result.speechWindows.find((w) =>
+      POSITIVE_BODY_ACTS.has(w.bodyAct)
+    );
+    if (gestureWin) {
+      items.push({
+        id: "gesture",
+        kind: "gesture",
+        tag: `🙌 ${formatBodyActLabel(gestureWin.bodyAct)} · ${formatClock(gestureWin.startSec)}`,
+        label: gestureWin.bodyNote || "Strong physical presence on camera",
+        timeSec: gestureWin.startSec,
+      });
+    }
+
+    if (result.pauses.length > 0) {
+      const longest = [...result.pauses].sort(
+        (a, b) => b.durationSec - a.durationSec
+      )[0];
+      if (longest && longest.durationSec >= 1.5) {
+        items.push({
+          id: "pause",
+          kind: "pause",
+          tag: `⏱️ Longest Pause · ${formatClock(longest.startSec)} (${longest.durationSec.toFixed(1)}s)`,
+          label:
+            longest.durationSec >= 4
+              ? "Long silence — room started drifting"
+              : "Deliberate pause beat",
+          timeSec: longest.startSec,
+        });
+      }
+    }
+
+    const fillerWin = [...result.speechWindows]
+      .filter((w) => w.fillers.length > 0)
+      .sort((a, b) => b.fillers.length - a.fillers.length)[0];
+    if (fillerWin) {
+      const sampleWords = Array.from(
+        new Set(fillerWin.fillers.map((f) => f.word.toLowerCase()))
+      )
+        .slice(0, 3)
+        .join(", ");
+      items.push({
+        id: "filler",
+        kind: "filler",
+        tag: `💬 Filler Cluster · ${formatClock(fillerWin.startSec)} (${fillerWin.fillers.length}×)`,
+        label: `Caught: ${sampleWords}`,
+        timeSec: fillerWin.startSec,
+      });
+    }
+
+    if (result.curveball && result.curveballTimeSec !== undefined) {
+      items.push({
+        id: "curveball",
+        kind: "curveball",
+        tag: `⚡ Curveball · ${formatClock(result.curveballTimeSec)}`,
+        label: result.curveball.text,
+        timeSec: result.curveballTimeSec,
+      });
+    }
+
+    const wodWin = result.speechWindows.find((w) => w.wordOfDayUses > 0);
+    if (wodWin && result.config.wordOfDay) {
+      items.push({
+        id: "wod",
+        kind: "wod",
+        tag: `✨ ${scenario.keyPhraseLabel} · ${formatClock(wodWin.startSec)}`,
+        label: `Wove in “${result.config.wordOfDay}”`,
+        timeSec: wodWin.startSec,
+      });
+    }
+
+    return items;
+  }, [
+    cliffMoment,
+    peakMoment,
+    result.config.wordOfDay,
+    result.curveball,
+    result.curveballTimeSec,
+    result.pauses,
+    result.speechWindows,
+    scenario.keyPhraseLabel,
+  ]);
 
   const finalAttention = useMemo<Record<PersonaId, number>>(() => {
     const last = result.history[result.history.length - 1];
@@ -672,11 +807,25 @@ export function ReviewPage({
   // Rotate waiting lines while evaluation is in flight
   useEffect(() => {
     if (!evalLoading) return;
-    const id = window.setInterval(() => {
+    setEvalWaitSec(0);
+    const lineId = window.setInterval(() => {
       setWaitingIdx((prev) => (prev + 1) % WAITING_LINES.length);
     }, 2400);
-    return () => window.clearInterval(id);
+    const secId = window.setInterval(() => {
+      setEvalWaitSec((s) => s + 1);
+    }, 1000);
+    return () => {
+      window.clearInterval(lineId);
+      window.clearInterval(secId);
+    };
   }, [evalLoading]);
+
+  // Always land at the top of the Review page (Score + Toastmasters Report)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }, []);
 
   // Fetch evaluation on mount (or retry)
   useEffect(() => {
@@ -820,9 +969,29 @@ export function ReviewPage({
     }
     if (!evaluation) return;
     const parts: string[] = [evaluation.headline];
-    for (const note of evaluation.notes) {
+    const worked = evaluation.notes.filter((n) => n.kind === "worked");
+    const improve = evaluation.notes.filter((n) => n.kind === "try");
+    const challenge = evaluation.notes.filter((n) => n.kind === "close");
+
+    if (worked.length > 0) {
       parts.push(
-        `${noteKindLabel(note.kind)}: ${note.point} ${note.howTo ? note.howTo : ""}`.trim()
+        `First, what you did right. ${worked
+          .map((n) => `${n.point} ${n.howTo || ""}`.trim())
+          .join(" <short pause> ")}`
+      );
+    }
+    if (improve.length > 0) {
+      parts.push(
+        `Next, what you can improve. ${improve
+          .map((n) => `${n.point} ${n.howTo || ""}`.trim())
+          .join(" <short pause> ")}`
+      );
+    }
+    if (challenge.length > 0) {
+      parts.push(
+        `Finally, your challenge for your next speech. ${challenge
+          .map((n) => `${n.point} ${n.howTo || ""}`.trim())
+          .join(" <short pause> ")}`
       );
     }
     const text = parts.join(" <short pause> ");
@@ -1101,15 +1270,80 @@ export function ReviewPage({
         </div>
       ) : null}
 
-      {/* Waiting / Error Banner for AI evaluation */}
+      {/* Prominent Generating Report UI (same hero slot as Toastmasters Report) */}
       {evalLoading ? (
-        <section className="review-card review-waiting" aria-live="polite">
-          <div className="review-spinner" aria-hidden="true" />
-          <div>
-            <p className="review-waiting__line">{WAITING_LINES[waitingIdx]}</p>
-            <p className="review-waiting__sub">
-              Your deterministic timing, filler, and replay stats are ready below.
-            </p>
+        <section
+          className="review-card tm-generating"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="tm-generating__top">
+            <div className="tm-generating__spinner-wrap">
+              <div className="review-spinner review-spinner--lg" aria-hidden="true" />
+              <div>
+                <p className="tm-generating__eyebrow">
+                  Generating Your Evaluation Report · {evalWaitSec}s
+                </p>
+                <h2 className="tm-generating__title">
+                  {waitingIdx === 0
+                    ? `${personaMeta.tan.name} is reviewing your evidence & structure…`
+                    : waitingIdx === 1
+                    ? `${personaMeta.mei.name} is checking your energy & delivery…`
+                    : waitingIdx === 2
+                    ? `${personaMeta.rose.name} is writing your next-speech challenge…`
+                    : "Verifying every quote against your recorded transcript…"}
+                </h2>
+                <p className="tm-generating__sub">
+                  Hold tight — your full Toastmasters Commend · Recommend · Challenge
+                  report will appear right here in a few seconds.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="tm-generating__bar" aria-hidden="true">
+            <div className="tm-generating__bar-fill" />
+          </div>
+
+          <div className="tm-generating__steps">
+            <span className="tm-gen-step tm-gen-step--done">
+              ✓ Audio, timing &amp; fillers captured
+            </span>
+            <span
+              className={`tm-gen-step ${
+                evalWaitSec >= 3 ? "tm-gen-step--done" : "tm-gen-step--active"
+              }`}
+            >
+              {evalWaitSec >= 3 ? "✓" : "●"} Reviewing transcript &amp; body cues
+            </span>
+            <span
+              className={`tm-gen-step ${
+                evalWaitSec >= 3 ? "tm-gen-step--active" : ""
+              }`}
+            >
+              {evalWaitSec >= 3 ? "●" : "○"} Drafting Commend · Recommend · Challenge
+            </span>
+          </div>
+
+          <div className="tm-report__columns" aria-hidden="true">
+            <div className="tm-skeleton-col">
+              <span className="tm-skeleton-head">1. What You Did Right</span>
+              <div className="tm-skeleton-line tm-skeleton-line--wide" />
+              <div className="tm-skeleton-line" />
+              <div className="tm-skeleton-line tm-skeleton-line--short" />
+            </div>
+            <div className="tm-skeleton-col">
+              <span className="tm-skeleton-head">2. What Can Be Improved</span>
+              <div className="tm-skeleton-line tm-skeleton-line--wide" />
+              <div className="tm-skeleton-line" />
+              <div className="tm-skeleton-line tm-skeleton-line--short" />
+            </div>
+            <div className="tm-skeleton-col">
+              <span className="tm-skeleton-head">3. Challenge Yourself Next Speech</span>
+              <div className="tm-skeleton-line tm-skeleton-line--wide" />
+              <div className="tm-skeleton-line" />
+              <div className="tm-skeleton-line tm-skeleton-line--short" />
+            </div>
           </div>
         </section>
       ) : evalError && !numbersOnly ? (
@@ -1134,6 +1368,162 @@ export function ReviewPage({
               Show my numbers without it
             </button>
           </div>
+        </section>
+      ) : null}
+
+      {/* Full-Width Toastmasters Evaluation Report (Primary Focus — Top of Page) */}
+      {evaluation ? (
+        <section className="review-card tm-report tm-report--hero">
+          <div className="review-card__head">
+            <div>
+              <h2>Toastmasters Evaluation Report</h2>
+              <p className="tm-report__lead">{evaluation.headline}</p>
+            </div>
+            <span className="review-card__sub">
+              Commend · Recommend · Challenge
+            </span>
+          </div>
+
+          <div className="tm-report__columns">
+            {(
+              [
+                {
+                  kind: "worked" as const,
+                  title: "1. What You Did Right",
+                  subtitle: "Strengths that connected with the room",
+                  icon: "✓",
+                },
+                {
+                  kind: "try" as const,
+                  title: "2. What Can Be Improved",
+                  subtitle: "Concrete adjustments for stronger delivery",
+                  icon: "↗",
+                },
+                {
+                  kind: "close" as const,
+                  title: "3. Challenge Yourself Next Speech",
+                  subtitle: "Your stretch mission for next time on stage",
+                  icon: "★",
+                },
+              ] as const
+            ).map((section) => {
+              const sectionNotes = evaluation.notes
+                .map((note, idx) => ({ note, idx }))
+                .filter((item) => item.note.kind === section.kind);
+              if (sectionNotes.length === 0) return null;
+
+              return (
+                <div
+                  key={section.kind}
+                  className={`tm-section tm-section--${section.kind}`}
+                >
+                  <div className="tm-section__head">
+                    <span
+                      className={`tm-section__icon tm-section__icon--${section.kind}`}
+                      aria-hidden="true"
+                    >
+                      {section.icon}
+                    </span>
+                    <div>
+                      <h3 className="tm-section__title">{section.title}</h3>
+                      <p className="tm-section__sub">{section.subtitle}</p>
+                    </div>
+                  </div>
+
+                  <div className="notes-list">
+                    {sectionNotes.map(({ note, idx }) => {
+                      const isSelected = selectedNoteIdx === idx;
+                      const isTakeTwoOpen = openTakeTwoIdx === idx;
+                      return (
+                        <article
+                          key={`hero-note-${idx}`}
+                          className={`note-card note-card--${note.kind}${
+                            isSelected ? " note-card--selected" : ""
+                          }`}
+                        >
+                          <div className="note-card__top">
+                            <div className="note-card__badges">
+                              <span className="note-card__num">{idx + 1}</span>
+                              <span
+                                className={`note-kind-pill note-kind-pill--${note.kind}`}
+                              >
+                                {noteKindLabel(note.kind)}
+                              </span>
+                            </div>
+                            {note.timestampSec !== null ? (
+                              <button
+                                type="button"
+                                className="seek-chip"
+                                onClick={() => {
+                                  setSelectedNoteIdx(idx);
+                                  seekTo(
+                                    Math.max(0, note.timestampSec! - 1),
+                                    true
+                                  );
+                                }}
+                              >
+                                &#9654; {formatClock(note.timestampSec)}
+                              </button>
+                            ) : null}
+                          </div>
+
+                          {note.quote.trim() ? (
+                            <blockquote className="note-card__quote">
+                              &ldquo;{note.quote}&rdquo;
+                            </blockquote>
+                          ) : null}
+
+                          <p className="note-card__point">{note.point}</p>
+                          {note.howTo.trim() ? (
+                            <p className="note-card__howto">
+                              <strong>
+                                {note.kind === "worked"
+                                  ? "Why it worked:"
+                                  : note.kind === "try"
+                                  ? "Try this instead:"
+                                  : "Next-speech goal:"}
+                              </strong>{" "}
+                              {note.howTo}
+                            </p>
+                          ) : null}
+
+                          {note.kind === "try" ? (
+                            <div className="note-card__footer">
+                              <button
+                                type="button"
+                                className="review-btn review-btn--small"
+                                onClick={() =>
+                                  setOpenTakeTwoIdx(isTakeTwoOpen ? null : idx)
+                                }
+                              >
+                                {isTakeTwoOpen
+                                  ? "Close Take Two"
+                                  : "Fix this moment"}
+                              </button>
+                            </div>
+                          ) : null}
+
+                          {isTakeTwoOpen ? (
+                            <TakeTwoPanel note={note} result={result} />
+                          ) : null}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {evaluation.droppedClaims > 0 ? (
+            <p className="dropped-claims-notice">
+              Transparency note: {evaluation.droppedClaims} unverified quote
+              {evaluation.droppedClaims === 1 ? "" : "s"} from the initial draft{" "}
+              {evaluation.droppedClaims === 1 ? "was" : "were"} removed because{" "}
+              {evaluation.droppedClaims === 1 ? "it" : "they"} did not match
+              your recorded transcript.
+            </p>
+          ) : null}
         </section>
       ) : null}
 
@@ -1182,43 +1572,20 @@ export function ReviewPage({
               </p>
             )}
 
-            {/* One-Click Highlight Jumpers */}
-            {peakMoment || cliffMoment ? (
-              <div className="review-highlights">
-                {peakMoment ? (
+            {/* Multi-Type Replay Moment Jumpers */}
+            {replayMoments.length > 0 ? (
+              <div className="review-highlights" aria-label="Jump to key moments">
+                {replayMoments.map((m) => (
                   <button
+                    key={m.id}
                     type="button"
-                    className="highlight-chip highlight-chip--peak"
-                    onClick={() =>
-                      seekTo(Math.max(0, peakMoment.timeSec - 1), true)
-                    }
+                    className={`highlight-chip highlight-chip--${m.kind}`}
+                    onClick={() => seekTo(Math.max(0, m.timeSec - 1), true)}
                   >
-                    <span className="highlight-chip__tag">
-                      Peak Moment · {formatClock(peakMoment.timeSec)} (+
-                      {peakMoment.delta})
-                    </span>
-                    <span className="highlight-chip__label">
-                      {peakMoment.label}
-                    </span>
+                    <span className="highlight-chip__tag">{m.tag}</span>
+                    <span className="highlight-chip__label">{m.label}</span>
                   </button>
-                ) : null}
-                {cliffMoment ? (
-                  <button
-                    type="button"
-                    className="highlight-chip highlight-chip--cliff"
-                    onClick={() =>
-                      seekTo(Math.max(0, cliffMoment.timeSec - 1), true)
-                    }
-                  >
-                    <span className="highlight-chip__tag">
-                      Lost the Room · {formatClock(cliffMoment.timeSec)} (
-                      {cliffMoment.delta})
-                    </span>
-                    <span className="highlight-chip__label">
-                      {cliffMoment.label}
-                    </span>
-                  </button>
-                ) : null}
+                ))}
               </div>
             ) : null}
           </section>
@@ -1729,103 +2096,10 @@ export function ReviewPage({
           </section>
         </div>
 
-        {/* Right Column: Notes + Take Two, Audience Verdicts, 8-Area Scorecard, Grammarian, Curveball/Q&A */}
+        {/* Right Column: Audience Verdicts, 8-Area Scorecard, Grammarian, Curveball/Q&A */}
         <div className="review-col">
           {evaluation ? (
             <>
-              {/* Evaluation Notes */}
-              <section className="review-card">
-                <div className="review-card__head">
-                  <h2>Coaching Notes</h2>
-                  <span className="review-card__sub">
-                    Every quote verified against your transcript
-                  </span>
-                </div>
-
-                <div className="notes-list">
-                  {evaluation.notes.map((note, idx) => {
-                    const isSelected = selectedNoteIdx === idx;
-                    const isTakeTwoOpen = openTakeTwoIdx === idx;
-                    return (
-                      <article
-                        key={`note-${idx}`}
-                        className={`note-card note-card--${note.kind}${
-                          isSelected ? " note-card--selected" : ""
-                        }`}
-                      >
-                        <div className="note-card__top">
-                          <div className="note-card__badges">
-                            <span className="note-card__num">{idx + 1}</span>
-                            <span
-                              className={`note-kind-pill note-kind-pill--${note.kind}`}
-                            >
-                              {noteKindLabel(note.kind)}
-                            </span>
-                          </div>
-                          {note.timestampSec !== null ? (
-                            <button
-                              type="button"
-                              className="seek-chip"
-                              onClick={() => {
-                                setSelectedNoteIdx(idx);
-                                seekTo(Math.max(0, note.timestampSec! - 1), true);
-                              }}
-                            >
-                              &#9654; {formatClock(note.timestampSec)}
-                            </button>
-                          ) : null}
-                        </div>
-
-                        {note.quote.trim() ? (
-                          <blockquote className="note-card__quote">
-                            &ldquo;{note.quote}&rdquo;
-                          </blockquote>
-                        ) : null}
-
-                        <p className="note-card__point">{note.point}</p>
-                        {note.howTo.trim() ? (
-                          <p className="note-card__howto">
-                            <strong>How to try it:</strong> {note.howTo}
-                          </p>
-                        ) : null}
-
-                        {note.kind === "try" ? (
-                          <div className="note-card__footer">
-                            <button
-                              type="button"
-                              className="review-btn review-btn--small"
-                              onClick={() =>
-                                setOpenTakeTwoIdx(isTakeTwoOpen ? null : idx)
-                              }
-                            >
-                              {isTakeTwoOpen
-                                ? "Close Take Two"
-                                : "Fix this moment"}
-                            </button>
-                          </div>
-                        ) : null}
-
-                        {isTakeTwoOpen ? (
-                          <TakeTwoPanel note={note} result={result} />
-                        ) : null}
-                      </article>
-                    );
-                  })}
-                </div>
-
-                {evaluation.droppedClaims > 0 ? (
-                  <p className="dropped-claims-notice">
-                    Transparency note: {evaluation.droppedClaims} unverified
-                    quote{evaluation.droppedClaims === 1 ? "" : "s"} from the
-                    initial draft{" "}
-                    {evaluation.droppedClaims === 1 ? "was" : "were"} removed
-                    because{" "}
-                    {evaluation.droppedClaims === 1 ? "it" : "they"} did not
-                    match your recorded transcript.
-                  </p>
-                ) : null}
-              </section>
-
               {/* What the Room Thought */}
               <section className="review-card">
                 <h2>What the Room Thought</h2>
@@ -1981,16 +2255,15 @@ export function ReviewPage({
                 </section>
               ) : null}
             </>
-          ) : (
+          ) : !evalLoading ? (
             <section className="review-card review-placeholder">
-              <h2>Coaching Notes &amp; Scorecard</h2>
+              <h2>Deterministic Summary Mode</h2>
               <p className="review-empty">
-                {evalLoading
-                  ? "Building your grounded coaching notes and 8-area scorecard…"
-                  : "Viewing deterministic Role Reports and replay without AI evaluation."}
+                Viewing your timing, filler counts, and replay without AI
+                evaluation.
               </p>
             </section>
-          )}
+          ) : null}
         </div>
       </main>
     </div>

@@ -459,14 +459,24 @@ export class DemoBrain implements Brain {
   private curveballCursor = 0;
 
   async topic(scenarioId: ScenarioId = "club"): Promise<TopicModel> {
+    if (scenarioId === "hackathon") {
+      return {
+        topic:
+          "Pitch your Google Hackathon build in 2 minutes: the real user pain, the live Gemini magic, and why judges can trust it.",
+        wordOfDay: "grounded in real time",
+        meaning: "every AI claim verified live against real user input",
+      };
+    }
     const scenarioOffset =
-      scenarioId === "pitch"
+      scenarioId === "pitch" || scenarioId === "boardroom"
         ? 1
-        : scenarioId === "hotseat"
+        : scenarioId === "hotseat" || scenarioId === "press"
           ? 2
           : scenarioId === "toast"
             ? 5
-            : 0;
+            : scenarioId === "classroom"
+              ? 3
+              : 0;
     const picked =
       DEMO_TOPICS[(this.topicCursor + scenarioOffset) % DEMO_TOPICS.length];
     this.topicCursor += 1;

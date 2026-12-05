@@ -1258,3 +1258,273 @@
     animation: none;
   }
 }
+
+/* Toastmasters CRC Evaluation Sections */
+.tm-report {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.tm-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(174, 182, 219, 0.14);
+}
+
+.tm-section:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.tm-section__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tm-section__icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.tm-section__icon--worked {
+  background: rgba(74, 222, 128, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.tm-section__icon--try {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+
+.tm-section__icon--close {
+  background: rgba(255, 148, 183, 0.18);
+  color: #ff94b7;
+  border: 1px solid rgba(255, 148, 183, 0.45);
+}
+
+.tm-section__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.tm-section__sub {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted, #aeb6db);
+}
+
+.tm-report--hero {
+  width: 100%;
+  margin-bottom: 18px;
+}
+
+.tm-report__lead {
+  margin: 4px 0 0;
+  font-size: 0.96rem;
+  color: var(--muted, #aeb6db);
+}
+
+.tm-report__columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.tm-report--hero .tm-section {
+  padding-top: 0;
+  border-top: none;
+  background: rgba(15, 18, 38, 0.45);
+  border: 1px solid rgba(174, 182, 219, 0.14);
+  border-radius: 14px;
+  padding: 14px;
+}
+
+@media (max-width: 960px) {
+  .tm-report__columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Prominent Generating Report Hero Card */
+.tm-generating {
+  width: 100%;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-color: rgba(141, 180, 255, 0.35);
+  background: linear-gradient(
+    180deg,
+    rgba(28, 34, 68, 0.96),
+    rgba(20, 24, 48, 0.94)
+  );
+}
+
+.tm-generating__spinner-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.review-spinner--lg {
+  width: 40px;
+  height: 40px;
+  border-width: 3.5px;
+  flex: 0 0 auto;
+}
+
+.tm-generating__eyebrow {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #5fd6b4;
+}
+
+.tm-generating__title {
+  margin: 4px 0 0;
+  font-size: clamp(1.1rem, 2.2vw, 1.4rem);
+}
+
+.tm-generating__sub {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--muted, #aeb6db);
+}
+
+.tm-generating__bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(174, 182, 219, 0.16);
+  overflow: hidden;
+}
+
+.tm-generating__bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8db4ff, #5fd6b4, #f5c451);
+  animation: tm-indeterminate 1.6s ease-in-out infinite;
+}
+
+@keyframes tm-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.tm-generating__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-size: 0.84rem;
+  color: var(--muted, #aeb6db);
+}
+
+.tm-gen-step--done {
+  color: #5fd6b4;
+  font-weight: 700;
+}
+
+.tm-gen-step--active {
+  color: #f3f5ff;
+  font-weight: 700;
+}
+
+.tm-skeleton-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(15, 18, 38, 0.5);
+  border: 1px solid rgba(174, 182, 219, 0.12);
+}
+
+.tm-skeleton-head {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: rgba(243, 245, 255, 0.72);
+}
+
+.tm-skeleton-line {
+  height: 11px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(174, 182, 219, 0.1) 25%,
+    rgba(174, 182, 219, 0.22) 50%,
+    rgba(174, 182, 219, 0.1) 75%
+  );
+  background-size: 200% 100%;
+  animation: tm-shimmer 1.6s linear infinite;
+}
+
+.tm-skeleton-line--wide {
+  width: 92%;
+}
+
+.tm-skeleton-line--short {
+  width: 62%;
+}
+
+@keyframes tm-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-generating__bar-fill,
+  .tm-skeleton-line {
+    animation: none;
+  }
+}
+
+.highlight-chip--laugh {
+  border-color: rgba(255, 148, 183, 0.45);
+  background: rgba(255, 148, 183, 0.12);
+}
+
+.highlight-chip--gesture {
+  border-color: rgba(141, 180, 255, 0.45);
+  background: rgba(141, 180, 255, 0.12);
+}
+
+.highlight-chip--pause {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+}
+
+.highlight-chip--filler {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.highlight-chip--curveball,
+.highlight-chip--wod {
+  border-color: rgba(245, 196, 81, 0.5);
+  background: rgba(245, 196, 81, 0.14);
+}

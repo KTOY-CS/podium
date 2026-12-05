@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SCENARIOS } from "../../shared/scenarios";
-import type { Evaluation } from "../../shared/schemas";
+import type { Evaluation, ScenarioId } from "../../shared/schemas";
 import { fetchHealth } from "./api";
+import { LandingPage } from "./pages/LandingPage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SetupPage } from "./pages/SetupPage";
 import { StagePage } from "./pages/StagePage";
 import type { PriorAttempt, SessionConfig, SessionResult } from "./types";
 
-type AppView = "setup" | "stage" | "review";
+type AppView = "landing" | "setup" | "stage" | "review";
 
 function buildDefaultConfig(): SessionConfig {
   const defaultScenario = SCENARIOS.club;
@@ -42,7 +43,13 @@ function revokeReplayUrl(url: string | null | undefined) {
 }
 
 export function App() {
-  const [view, setView] = useState<AppView>("setup");
+  const [view, setView] = useState<AppView>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("setup") === "1") return "setup";
+    }
+    return "landing";
+  });
   const [healthMode, setHealthMode] = useState<"gemini" | "demo">("demo");
   const [healthLoading, setHealthLoading] = useState(true);
 
@@ -94,6 +101,29 @@ export function App() {
     }
     activeReplayUrlRef.current = nextUrl;
     setSessionResult(next);
+  }, []);
+
+  const handleEnterStudio = useCallback((scenarioId?: ScenarioId) => {
+    if (scenarioId && SCENARIOS[scenarioId]) {
+      const room = SCENARIOS[scenarioId];
+      const firstPrompt = room.samplePrompts[0];
+      setConfig((prev) => ({
+        ...prev,
+        scenarioId,
+        presetId: prev.mode === "prepared" ? "prepared" : room.defaultPresetId,
+        qna: room.forceQna ? true : prev.qna,
+        topic: firstPrompt.topic,
+        wordOfDay: firstPrompt.wordOfDay,
+        wordMeaning: firstPrompt.meaning,
+        audienceProfile: undefined,
+      }));
+    }
+    setAutoFetchTopic(false);
+    setView("setup");
+  }, []);
+
+  const handleBackHome = useCallback(() => {
+    setView("landing");
   }, []);
 
   const handleStart = useCallback(
@@ -165,6 +195,14 @@ export function App() {
 
   return (
     <div className="podium-app">
+      {view === "landing" && (
+        <LandingPage
+          healthMode={healthMode}
+          healthLoading={healthLoading}
+          onEnter={handleEnterStudio}
+        />
+      )}
+
       {view === "setup" && (
         <SetupPage
           initialConfig={config}
@@ -172,6 +210,7 @@ export function App() {
           healthLoading={healthLoading}
           autoFetchTopic={autoFetchTopic}
           onStart={handleStart}
+          onHome={handleBackHome}
         />
       )}
 

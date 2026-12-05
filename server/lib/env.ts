@@ -70,7 +70,7 @@ export function getEnv(
     GEMINI_API_KEY: source.GEMINI_API_KEY?.trim() ?? "",
     GEMINI_FAST_MODEL:
       source.GEMINI_FAST_MODEL?.trim() || "gemini-4-hydrogen",
-    GEMINI_EVAL_MODEL: source.GEMINI_EVAL_MODEL?.trim() || "gemini-4-argon",
+    GEMINI_EVAL_MODEL: source.GEMINI_EVAL_MODEL?.trim() || "gemini-4-hydrogen",
     GEMINI_DECISION_MODEL:
       source.GEMINI_DECISION_MODEL?.trim() || "gemini-decision-1",
     GEMINI_TTS_MODEL:

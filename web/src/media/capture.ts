@@ -18,7 +18,7 @@ import {
 } from "../../../shared/vision.js";
 
 const TARGET_SAMPLE_RATE = 16000;
-const WINDOW_SEC = 6;
+const WINDOW_SEC = 4;
 const WINDOW_SAMPLES = TARGET_SAMPLE_RATE * WINDOW_SEC;
 const MIN_TAIL_SEC = 0.5;
 const MIN_TAIL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * MIN_TAIL_SEC);
@@ -28,7 +28,7 @@ const STRIP_FRAME_WIDTH = 240;
 const STRIP_FRAME_HEIGHT = 180;
 const STRIP_WIDTH = STRIP_FRAME_WIDTH * 3; // 720
 const STRIP_HEIGHT = STRIP_FRAME_HEIGHT; // 180
-const STRIP_OFFSETS_SEC = [1, 3, 5] as const;
+const STRIP_OFFSETS_SEC = [0.8, 2.0, 3.2] as const;
 
 const WORKLET_CODE = `
 class PodiumPcmProcessor extends AudioWorkletProcessor {
@@ -144,6 +144,7 @@ export class Capture {
   private silentGain: GainNode | null = null;
 
   private hiddenVideo: HTMLVideoElement | null = null;
+  private previewVideo: HTMLVideoElement | null = null;
   private lumaCanvas: HTMLCanvasElement | null = null;
   private lumaCtx: CanvasRenderingContext2D | null = null;
   private stripCanvas: HTMLCanvasElement | null = null;
@@ -186,16 +187,36 @@ export class Capture {
   private closed = false;
 
   async open(
-    withVideo: boolean
+    withVideo: boolean,
+    deviceIds?: { audioDeviceId?: string; videoDeviceId?: string }
   ): Promise<{ hasVideo: boolean; stream: MediaStream }> {
     this.closed = false;
 
     // Lesson 3: Disable aggressive browser noiseSuppression so quiet "um"/"uh" survive
-    const audioConstraints: MediaTrackConstraints = {
+    const buildAudioConstraints = (exact: boolean): MediaTrackConstraints => ({
       echoCancellation: true,
       noiseSuppression: false,
       autoGainControl: true,
-    };
+      ...(deviceIds?.audioDeviceId
+        ? {
+            deviceId: exact
+              ? { exact: deviceIds.audioDeviceId }
+              : { ideal: deviceIds.audioDeviceId },
+          }
+        : {}),
+    });
+
+    const buildVideoConstraints = (exact: boolean): MediaTrackConstraints => ({
+      width: { ideal: 640 },
+      height: { ideal: 480 },
+      ...(deviceIds?.videoDeviceId
+        ? {
+            deviceId: exact
+              ? { exact: deviceIds.videoDeviceId }
+              : { ideal: deviceIds.videoDeviceId },
+          }
+        : { facingMode: "user" }),
+    });
 
     let stream: MediaStream;
     let hasVideo = false;
@@ -203,24 +224,29 @@ export class Capture {
     if (withVideo) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraints,
-          video: {
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            facingMode: "user",
-          },
+          audio: buildAudioConstraints(true),
+          video: buildVideoConstraints(true),
         });
         hasVideo = stream.getVideoTracks().length > 0;
       } catch (err) {
         const name = err instanceof Error ? err.name : "";
-        // If camera is missing or busy, fall back to audio-only; if permission denied, rethrow
-        if (
-          name === "NotFoundError" ||
-          name === "OverconstrainedError" ||
-          name === "NotReadableError"
-        ) {
+        if (name === "OverconstrainedError") {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: buildAudioConstraints(false),
+              video: buildVideoConstraints(false),
+            });
+            hasVideo = stream.getVideoTracks().length > 0;
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: buildAudioConstraints(false),
+              video: false,
+            });
+            hasVideo = false;
+          }
+        } else if (name === "NotFoundError" || name === "NotReadableError") {
           stream = await navigator.mediaDevices.getUserMedia({
-            audio: audioConstraints,
+            audio: buildAudioConstraints(false),
             video: false,
           });
           hasVideo = false;
@@ -229,10 +255,22 @@ export class Capture {
         }
       }
     } else {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-        video: false,
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: buildAudioConstraints(true),
+          video: false,
+        });
+      } catch (err) {
+        const name = err instanceof Error ? err.name : "";
+        if (name === "OverconstrainedError") {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: buildAudioConstraints(false),
+            video: false,
+          });
+        } else {
+          throw err;
+        }
+      }
     }
 
     this.stream = stream;
@@ -304,12 +342,74 @@ export class Capture {
     return { hasVideo, stream };
   }
 
+  /** Ensure AudioContext is running after a user gesture (prevents silent mic on autoplay block). */
+  async resumeAudio(): Promise<void> {
+    if (this.audioCtx && this.audioCtx.state === "suspended") {
+      try {
+        await this.audioCtx.resume();
+      } catch {
+        // Ignore
+      }
+    }
+    const activeVideo = this.getActiveVideo();
+    if (activeVideo && activeVideo.paused) {
+      activeVideo.play().catch(() => {});
+    }
+  }
+
+  /** Prefer sampling from the mounted live preview <video> so Chromium always decodes frames. */
+  setPreviewVideo(el: HTMLVideoElement | null): void {
+    this.previewVideo = el;
+    if (el && this.stream && this.videoActive) {
+      if (el.srcObject !== this.stream) {
+        el.srcObject = this.stream;
+      }
+      el.onloadedmetadata = () => {
+        el.play().catch(() => {});
+      };
+      el.play().catch(() => {});
+    }
+  }
+
+  private getActiveVideo(): HTMLVideoElement | null {
+    if (
+      this.previewVideo &&
+      this.previewVideo.readyState >= 2 &&
+      this.previewVideo.videoWidth > 0
+    ) {
+      return this.previewVideo;
+    }
+    return this.hiddenVideo;
+  }
+
+  getActiveTrackLabels(): { audioLabel: string; videoLabel: string } {
+    const audioTrack = this.stream?.getAudioTracks()[0];
+    const videoTrack = this.stream?.getVideoTracks()[0];
+    return {
+      audioLabel: audioTrack?.label || "",
+      videoLabel: videoTrack?.label || "",
+    };
+  }
+
   private setupVideoPipeline(stream: MediaStream): void {
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
     video.autoplay = true;
+    // Attach offscreen (1x1, opacity 0.001) so Chromium on Windows actively decodes webcam frames
+    video.style.position = "fixed";
+    video.style.width = "1px";
+    video.style.height = "1px";
+    video.style.opacity = "0.001";
+    video.style.pointerEvents = "none";
+    video.style.left = "-9999px";
+    video.style.top = "0";
+    video.setAttribute("aria-hidden", "true");
+    document.body.appendChild(video);
     video.srcObject = stream;
+    video.onloadedmetadata = () => {
+      video.play().catch(() => {});
+    };
     video.play().catch(() => {});
     this.hiddenVideo = video;
 
@@ -334,20 +434,21 @@ export class Capture {
   }
 
   private sampleMotionFrame(): void {
+    const video = this.getActiveVideo();
     if (
       this.closed ||
       !this.videoActive ||
-      !this.hiddenVideo ||
+      !video ||
       !this.lumaCtx ||
-      this.hiddenVideo.readyState < 2 ||
-      this.hiddenVideo.videoWidth === 0
+      video.readyState < 2 ||
+      video.videoWidth === 0
     ) {
       return;
     }
 
     drawCover(
       this.lumaCtx,
-      this.hiddenVideo,
+      video,
       0,
       0,
       VISION_GRID_WIDTH,
@@ -380,18 +481,19 @@ export class Capture {
   }
 
   private captureStripSlot(slotIndex: 0 | 1 | 2): void {
+    const video = this.getActiveVideo();
     if (
       !this.videoActive ||
-      !this.hiddenVideo ||
+      !video ||
       !this.stripCtx ||
-      this.hiddenVideo.readyState < 2 ||
-      this.hiddenVideo.videoWidth === 0
+      video.readyState < 2 ||
+      video.videoWidth === 0
     ) {
       return;
     }
     drawCover(
       this.stripCtx,
-      this.hiddenVideo,
+      video,
       slotIndex * STRIP_FRAME_WIDTH,
       0,
       STRIP_FRAME_WIDTH,
@@ -716,11 +818,12 @@ export class Capture {
     height = 240,
     quality = 0.65
   ): string | null {
+    const video = this.getActiveVideo();
     if (
       !this.videoActive ||
-      !this.hiddenVideo ||
-      this.hiddenVideo.readyState < 2 ||
-      this.hiddenVideo.videoWidth === 0
+      !video ||
+      video.readyState < 2 ||
+      video.videoWidth === 0
     ) {
       return null;
     }
@@ -730,7 +833,7 @@ export class Capture {
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
-      drawCover(ctx, this.hiddenVideo, 0, 0, width, height);
+      drawCover(ctx, video, 0, 0, width, height);
       const dataUrl = canvas.toDataURL("image/jpeg", quality);
       const comma = dataUrl.indexOf(",");
       return comma >= 0 ? dataUrl.slice(comma + 1) : null;
@@ -853,8 +956,10 @@ export class Capture {
     if (this.hiddenVideo) {
       this.hiddenVideo.pause();
       this.hiddenVideo.srcObject = null;
+      this.hiddenVideo.remove();
       this.hiddenVideo = null;
     }
+    this.previewVideo = null;
 
     if (this.stream) {
       for (const track of this.stream.getTracks()) {

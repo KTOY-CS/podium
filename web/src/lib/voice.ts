@@ -1,7 +1,12 @@
-import type { VoiceName } from "../../../shared/schemas";
+import {
+  VOICE_GENDER,
+  type VoiceGender,
+  type VoiceName,
+} from "../../../shared/schemas";
 
 export interface SpeakOptions {
   voice?: VoiceName;
+  gender?: VoiceGender;
   style?: string;
   fast?: boolean;
   fallbackPitch?: number;
@@ -19,6 +24,7 @@ let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let activeSourceNode: AudioBufferSourceNode | null = null;
 let activeFinalize: (() => void) | null = null;
+let activeCancelPlayback: (() => void) | null = null;
 let sharedAudioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
@@ -107,9 +113,18 @@ function cleanupMediaHandles(): void {
 /** Immediately stops any active TTS or browser speechSynthesis playback. */
 export function stopSpeaking(): void {
   playbackSeq += 1;
+  const cancelPlayback = activeCancelPlayback;
+  activeCancelPlayback = null;
   const finalize = activeFinalize;
   activeFinalize = null;
   cleanupMediaHandles();
+  if (cancelPlayback) {
+    try {
+      cancelPlayback();
+    } catch {
+      // Ignore cancel error
+    }
+  }
   if (finalize) {
     try {
       finalize();
@@ -163,17 +178,27 @@ async function playBufferWithWebAudio(
     if (seq !== playbackSeq) return true;
 
     return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (activeCancelPlayback === onCancel) {
+          activeCancelPlayback = null;
+        }
+        if (activeSourceNode === source) {
+          activeSourceNode = null;
+        }
+        resolve(ok);
+      };
+      const onCancel = () => done(true);
+      activeCancelPlayback = onCancel;
+
       const source = ctx.createBufferSource();
       source.buffer = decoded;
       source.connect(ctx.destination);
       activeSourceNode = source;
 
-      source.onended = () => {
-        if (activeSourceNode === source) {
-          activeSourceNode = null;
-        }
-        resolve(true);
-      };
+      source.onended = () => done(true);
 
       markStarted();
       source.start(0);
@@ -206,6 +231,9 @@ async function playBlobWithHtmlAudio(
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        if (activeCancelPlayback === onCancel) {
+          activeCancelPlayback = null;
+        }
         if (activeAudioEl === audio) activeAudioEl = null;
         if (activeObjectUrl === url) {
           URL.revokeObjectURL(url);
@@ -213,6 +241,8 @@ async function playBlobWithHtmlAudio(
         }
         resolve(ok);
       };
+      const onCancel = () => finish(true);
+      activeCancelPlayback = onCancel;
 
       audio.onplay = () => {
         if (seq === playbackSeq) markStarted();
@@ -228,6 +258,67 @@ async function playBlobWithHtmlAudio(
   } catch {
     return false;
   }
+}
+
+const MALE_GEMINI_VOICES = new Set<VoiceName>([
+  "Charon",
+  "Puck",
+  "Fenrir",
+  "Orus",
+  "Gacrux",
+  "Schedar",
+]);
+
+function pickGenderMatchedVoice(
+  voices: SpeechSynthesisVoice[],
+  voiceName?: VoiceName,
+  explicitGender?: VoiceGender
+): SpeechSynthesisVoice | undefined {
+  const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  const pool = enVoices.length > 0 ? enVoices : voices;
+  if (pool.length === 0) return undefined;
+
+  const targetGender =
+    explicitGender ?? (voiceName ? VOICE_GENDER[voiceName] : undefined);
+  const wantMale = targetGender === "male";
+  const maleHints = [
+    "guy",
+    "ryan",
+    "christopher",
+    "mark",
+    "david",
+    "george",
+    "daniel",
+    "male",
+  ];
+  const femaleHints = [
+    "aria",
+    "jenny",
+    "sonia",
+    "libby",
+    "samantha",
+    "zira",
+    "hazel",
+    "female",
+    "google us english",
+  ];
+
+  const hints = wantMale ? maleHints : femaleHints;
+  // Prefer neural/natural online voices first if available, then local gender match
+  for (const hint of hints) {
+    const natural = pool.find(
+      (v) =>
+        v.name.toLowerCase().includes(hint) &&
+        v.name.toLowerCase().includes("natural")
+    );
+    if (natural) return natural;
+  }
+  for (const hint of hints) {
+    const match = pool.find((v) => v.name.toLowerCase().includes(hint));
+    if (match) return match;
+  }
+
+  return pool.find((v) => v.localService) ?? pool[0];
 }
 
 async function speakWithBrowserSynthesis(
@@ -256,21 +347,22 @@ async function speakWithBrowserSynthesis(
     const finish = () => {
       if (settled) return;
       settled = true;
+      if (activeCancelPlayback === finish) {
+        activeCancelPlayback = null;
+      }
       if (safetyTimer !== undefined) {
         window.clearTimeout(safetyTimer);
       }
       resolve();
     };
+    activeCancelPlayback = finish;
 
     try {
       const utterance = new SpeechSynthesisUtterance(cleanText);
       utterance.pitch = options.fallbackPitch ?? 1.0;
       utterance.rate = options.fallbackRate ?? 1.0;
 
-      const englishVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith("en") && v.localService) ??
-        voices.find((v) => v.lang.toLowerCase().startsWith("en")) ??
-        voices[0];
+      const englishVoice = pickGenderMatchedVoice(voices, options.voice);
       if (englishVoice) {
         utterance.voice = englishVoice;
       }

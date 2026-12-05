@@ -32,7 +32,16 @@ export const BODY_ACTS = [
 export type BodyAct = (typeof BODY_ACTS)[number];
 export const BodyActZ = z.enum(BODY_ACTS);
 
-export const SCENARIO_IDS = ["club", "pitch", "hotseat", "toast"] as const;
+export const SCENARIO_IDS = [
+  "club",
+  "hackathon",
+  "pitch",
+  "hotseat",
+  "toast",
+  "boardroom",
+  "classroom",
+  "press",
+] as const;
 export type ScenarioId = (typeof SCENARIO_IDS)[number];
 export const ScenarioIdZ = z.enum(SCENARIO_IDS);
 
@@ -71,9 +80,36 @@ export const ALLOWED_VOICES = [
   "Gacrux",
   "Sadachbia",
   "Schedar",
+  "Algenib",
+  "Vindemiatrix",
+  "Laomedeia",
+  "Sadaltager",
+  "Rasalgethi",
 ] as const;
 export type VoiceName = (typeof ALLOWED_VOICES)[number];
 export const VoiceNameZ = z.enum(ALLOWED_VOICES);
+
+export type VoiceGender = "male" | "female";
+
+export const VOICE_GENDER: Record<VoiceName, VoiceGender> = {
+  Charon: "male",
+  Puck: "male",
+  Fenrir: "male",
+  Orus: "male",
+  Sadachbia: "male",
+  Schedar: "male",
+  Algenib: "male",
+  Sadaltager: "male",
+  Rasalgethi: "male",
+  Leda: "female",
+  Sulafat: "female",
+  Kore: "female",
+  Aoede: "female",
+  Zephyr: "female",
+  Gacrux: "female",
+  Vindemiatrix: "female",
+  Laomedeia: "female",
+};
 
 export const Base64Z = z
   .string()

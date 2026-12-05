@@ -23,3 +23,7 @@ desktop.ini
 *.log
 tmp/
 temp/
+
+# Generated demo recordings
+*.mp4
+*.webm

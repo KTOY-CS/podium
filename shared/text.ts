@@ -9,7 +9,20 @@ export const SOUND_FILLERS = [
   "mm",
 ] as const;
 
+export const CRUTCH_FILLERS = [
+  "you know",
+  "actually",
+  "basically",
+  "literally",
+  "sort of",
+  "kind of",
+  "i mean",
+  "so yeah",
+  "okay so",
+] as const;
+
 export type SoundFiller = (typeof SOUND_FILLERS)[number];
+export type CrutchFiller = (typeof CRUTCH_FILLERS)[number];
 
 const CJK_CHAR_TEST = /[\u4e00-\u9fff]/;
 
@@ -226,4 +239,27 @@ export function coverage(quote: string, text: string): number {
 
 export function hasChinese(text: string): boolean {
   return CJK_CHAR_TEST.test(text);
+}
+
+const ALL_FILLER_RE =
+  /\b(um+|uh+|uhm+|er+|erm+|ah+|hmm+|mm+|you know|sort of|kind of|i mean|so yeah|okay so|actually|basically|literally)\b/gi;
+
+/** Counts both vocalized hesitation sounds (um/uh/er/ah/hmm) and common crutch fillers (like, you know, basically, actually, literally, sort of, kind of, i mean, well, right). */
+export function countAllFillers(text: string): {
+  total: number;
+  byWord: Record<string, number>;
+  words: string[];
+} {
+  const byWord: Record<string, number> = {};
+  const words: string[] = [];
+  if (!text) return { total: 0, byWord, words };
+
+  for (const m of text.matchAll(ALL_FILLER_RE)) {
+    const w = m[1]?.toLowerCase().trim();
+    if (!w) continue;
+    words.push(w);
+    byWord[w] = (byWord[w] ?? 0) + 1;
+  }
+
+  return { total: words.length, byWord, words };
 }

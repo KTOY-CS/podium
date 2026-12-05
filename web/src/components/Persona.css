@@ -1,0 +1,233 @@
+.podium-persona {
+  display: inline-block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.podium-persona__root,
+.podium-persona__torso,
+.podium-persona__head,
+.podium-persona__eyes,
+.podium-persona__brows,
+.podium-persona__left-arm,
+.podium-persona__right-arm,
+.podium-persona__phone-group,
+.podium-persona__clap-group,
+.podium-persona__hand-group,
+.podium-persona__fx {
+  transition:
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.5s ease;
+  transform-box: fill-box;
+}
+
+.podium-persona__torso {
+  transform-origin: 50% 85%;
+}
+
+.podium-persona__head {
+  transform-origin: 50% 78%;
+}
+
+.podium-persona__eyes {
+  transform-origin: 50% 50%;
+}
+
+.podium-persona__phone-group,
+.podium-persona__clap-group,
+.podium-persona__hand-group {
+  transform-origin: 50% 90%;
+}
+
+/* Gentle idle breathing */
+@keyframes podium-breathe {
+  0%,
+  100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-1.6px) scaleY(1.012);
+  }
+}
+
+.podium-persona__breath {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+  animation: podium-breathe 4.4s ease-in-out infinite;
+}
+
+.podium-persona[data-persona="tan"] .podium-persona__breath {
+  animation-duration: 4.8s;
+  animation-delay: 0s;
+}
+
+.podium-persona[data-persona="mei"] .podium-persona__breath {
+  animation-duration: 4.1s;
+  animation-delay: 1.3s;
+}
+
+.podium-persona[data-persona="rose"] .podium-persona__breath {
+  animation-duration: 4.6s;
+  animation-delay: 2.5s;
+}
+
+/* Staggered subtle blinking (~5.5s per persona) */
+@keyframes podium-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96.5% {
+    transform: scaleY(0.08);
+  }
+}
+
+.podium-persona__blink {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: podium-blink 5.5s ease-in-out infinite;
+}
+
+.podium-persona[data-persona="tan"] .podium-persona__blink {
+  animation-duration: 5.3s;
+  animation-delay: 0.5s;
+}
+
+.podium-persona[data-persona="mei"] .podium-persona__blink {
+  animation-duration: 5.5s;
+  animation-delay: 2.2s;
+}
+
+.podium-persona[data-persona="rose"] .podium-persona__blink {
+  animation-duration: 5.8s;
+  animation-delay: 3.9s;
+}
+
+/* Pose-specific motion loops */
+@keyframes podium-nod {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  35% {
+    transform: translateY(4.5px) rotate(2.5deg);
+  }
+  65% {
+    transform: translateY(-1px) rotate(-0.8deg);
+  }
+}
+
+.podium-persona[data-pose="nod"] .podium-persona__head-anim {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: podium-nod 1.45s ease-in-out infinite;
+}
+
+@keyframes podium-laugh {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(1.5deg);
+  }
+}
+
+.podium-persona[data-pose="laugh"] .podium-persona__head-anim {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: podium-laugh 0.65s ease-in-out infinite;
+}
+
+@keyframes podium-clap-left {
+  0%,
+  100% {
+    transform: translateX(0px) rotate(-6deg);
+  }
+  50% {
+    transform: translateX(5px) rotate(4deg);
+  }
+}
+
+@keyframes podium-clap-right {
+  0%,
+  100% {
+    transform: translateX(0px) rotate(6deg);
+  }
+  50% {
+    transform: translateX(-5px) rotate(-4deg);
+  }
+}
+
+.podium-persona[data-pose="clap"] .podium-persona__clap-l {
+  transform-box: fill-box;
+  transform-origin: 80% 80%;
+  animation: podium-clap-left 0.42s ease-in-out infinite;
+}
+
+.podium-persona[data-pose="clap"] .podium-persona__clap-r {
+  transform-box: fill-box;
+  transform-origin: 20% 80%;
+  animation: podium-clap-right 0.42s ease-in-out infinite;
+}
+
+@keyframes podium-hand-wave {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-5deg);
+  }
+}
+
+.podium-persona[data-pose="hand"] .podium-persona__hand-anim {
+  transform-box: fill-box;
+  transform-origin: 50% 92%;
+  animation: podium-hand-wave 1.9s ease-in-out infinite;
+}
+
+@keyframes podium-phone-glow {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.podium-persona[data-pose="phone"] .podium-persona__phone-glow {
+  animation: podium-phone-glow 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .podium-persona__root,
+  .podium-persona__torso,
+  .podium-persona__head,
+  .podium-persona__eyes,
+  .podium-persona__brows,
+  .podium-persona__left-arm,
+  .podium-persona__right-arm,
+  .podium-persona__phone-group,
+  .podium-persona__clap-group,
+  .podium-persona__hand-group,
+  .podium-persona__fx {
+    transition: none;
+  }
+
+  .podium-persona__breath,
+  .podium-persona__blink,
+  .podium-persona[data-pose="nod"] .podium-persona__head-anim,
+  .podium-persona[data-pose="laugh"] .podium-persona__head-anim,
+  .podium-persona[data-pose="clap"] .podium-persona__clap-l,
+  .podium-persona[data-pose="clap"] .podium-persona__clap-r,
+  .podium-persona[data-pose="hand"] .podium-persona__hand-anim,
+  .podium-persona[data-pose="phone"] .podium-persona__phone-glow {
+    animation: none;
+  }
+}
